@@ -66,6 +66,15 @@ export function QuoteDock({
     }
   };
 
+  const copyName = async (name: string) => {
+    try {
+      await navigator.clipboard.writeText(name);
+      toast({ title: 'Naziv kopiran', description: name });
+    } catch {
+      toast({ title: 'Kopiranje nije uspjelo', tone: 'error' });
+    }
+  };
+
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(
@@ -145,6 +154,16 @@ export function QuoteDock({
                     <div className="flex items-start gap-1">
                       <p className="line-clamp-2 flex-1 text-[12px] font-medium leading-[1.3]">{item.name}</p>
                       <span className="flex shrink-0 gap-1 opacity-60 transition-opacity group-hover:opacity-100">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void copyName(item.name);
+                          }}
+                          title="Kopiraj naziv artikla"
+                        >
+                          <Copy className="h-3 w-3 text-muted-foreground hover:text-foreground" />
+                        </button>
                         <button
                           type="button"
                           onClick={(event) => {
