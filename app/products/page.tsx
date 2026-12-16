@@ -442,29 +442,31 @@ export default function ProductsPage() {
                       ) : null}
                     </span>
                   </button>
-                  <div className="flex gap-1 px-1.5 pb-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setQuoteProduct(product)}
-                      className={cn(
-                        'flex h-6 flex-1 items-center justify-center gap-1 rounded-md border text-[10px] font-medium transition-colors',
-                        selected
-                          ? 'border-[hsl(var(--success)/0.5)] bg-[hsl(var(--success)/0.12)] text-[hsl(var(--success))]'
-                          : 'border-border bg-muted/40 hover:border-primary/50 hover:bg-primary/10 hover:text-foreground',
-                      )}
-                      title="Dodaj u obračun (količina i popust)"
-                    >
-                      <Calculator className="h-3 w-3" />
-                      {selected ? 'U obračunu' : 'U obračun'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openProduct(product.id)}
-                      className="flex h-6 flex-1 items-center justify-center gap-1 rounded-md border border-border bg-background text-[10px] font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
-                      title="Otvori detalje, opis i specifikacije"
-                    >
-                      <Eye className="h-3 w-3" /> Detalji
-                    </button>
+                  <div className="flex flex-col gap-1 px-1.5 pb-1.5">
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setQuoteProduct(product)}
+                        className={cn(
+                          'flex h-6 flex-1 items-center justify-center gap-1 rounded-md border text-[10px] font-medium transition-colors',
+                          selected
+                            ? 'border-[hsl(var(--success)/0.5)] bg-[hsl(var(--success)/0.12)] text-[hsl(var(--success))]'
+                            : 'border-border bg-muted/40 hover:border-primary/50 hover:bg-primary/10 hover:text-foreground',
+                        )}
+                        title="Dodaj u obračun (količina i popust)"
+                      >
+                        <Calculator className="h-3 w-3" />
+                        {selected ? 'U obračunu' : 'U obračun'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openProduct(product.id)}
+                        className="flex h-6 flex-1 items-center justify-center gap-1 rounded-md border border-border bg-background text-[10px] font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+                        title="Otvori detalje, opis i specifikacije"
+                      >
+                        <Eye className="h-3 w-3" /> Detalji
+                      </button>
+                    </div>
                     {/* Žuto dugme: samo navigacija na artikal po šifri — ništa se
                         sa te strane ne čita niti šalje. */}
                     <a
@@ -480,7 +482,7 @@ export default function ProductsPage() {
                           ? `Nova pošiljka — otvara artikal ${product.sku}`
                           : 'Nova pošiljka — artikal nema šifru, pa se otvara spisak artikala'
                       }
-                      className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-amber-400 bg-amber-400 px-1.5 text-[10px] font-semibold text-blue-900 transition-colors hover:bg-amber-300"
+                      className="flex h-6 w-full items-center justify-center gap-1 rounded-md border border-amber-400 bg-amber-400 px-1.5 text-[10px] font-semibold text-blue-900 transition-colors hover:bg-amber-300"
                     >
                       <Truck className="h-3 w-3 text-blue-700" /> Nova pošiljka
                     </a>
