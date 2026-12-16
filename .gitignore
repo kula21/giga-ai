@@ -47,3 +47,6 @@ shots/
 p1.json
 giga_home.html
 backups/
+
+# Vercel env fajl (sadrzi kljuceve — nikad u git)
+vercel-env.txt
