@@ -482,9 +482,9 @@ export default function ProductsPage() {
                           ? `Nova pošiljka — otvara artikal ${product.sku}`
                           : 'Nova pošiljka — artikal nema šifru, pa se otvara spisak artikala'
                       }
-                      className="flex h-6 w-full items-center justify-center gap-1 rounded-md border border-amber-400 bg-amber-400 px-1.5 text-[10px] font-semibold text-blue-900 transition-colors hover:bg-amber-300"
+                      className="flex h-6 w-full items-center justify-center gap-1 rounded-md border border-amber-400 bg-transparent px-1.5 text-[10px] font-semibold text-amber-500 transition-colors hover:bg-amber-400/10 hover:border-amber-500 hover:text-amber-400"
                     >
-                      <Truck className="h-3 w-3 text-blue-700" /> Nova pošiljka
+                      <Truck className="h-3 w-3" /> Nova pošiljka
                     </a>
                   </div>
                   </div>
