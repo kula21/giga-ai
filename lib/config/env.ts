@@ -88,7 +88,9 @@ export const serverEnv = {
     const raw = (firstDefined(process.env.AUTH_MODE) ?? 'password').toLowerCase();
     return raw === 'local' || raw === 'firebase' || raw === 'password' ? raw : 'password';
   })(),
-  appPassword: firstDefined(process.env.APP_PASSWORD) ?? '2026',
+  // Bez tvrdokodirane fallback lozinke: ako APP_PASSWORD nedostaje, pristup je
+  // onemogućen i missingEnv() to imenuje — nikad se ne koristi lozinka iz koda.
+  appPassword: firstDefined(process.env.APP_PASSWORD),
   authSecret: firstDefined(process.env.AUTH_SECRET),
 
   allowLocalMode:
@@ -157,6 +159,7 @@ export function missingEnv(): string[] {
   if (!serverEnv.firebaseAdmin.clientEmail) missing.push('FIREBASE_CLIENT_EMAIL');
   if (!serverEnv.firebaseAdmin.privateKey) missing.push('FIREBASE_PRIVATE_KEY (ili FIREBASE_SERVICE_ACCOUNT_BASE64)');
   if (!serverEnv.firebaseDbUrl) missing.push('FIREBASE_DB_URL');
+  if (serverEnv.authMode === 'password' && !serverEnv.appPassword) missing.push('APP_PASSWORD');
   if (!isAIConfigured()) missing.push(serverEnv.ai.keyEnv ?? 'AI_API_KEY');
   return missing;
 }

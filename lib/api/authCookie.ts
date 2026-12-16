@@ -24,7 +24,9 @@ function safeEqual(a: string, b: string): boolean {
 
 /** Constant-time password check; the app password never leaves the server. */
 export function verifyAppPassword(input: string): boolean {
-  if (!input) return false;
+  // Ako APP_PASSWORD nije postavljen, pristup je onemogućen — nikad se ne
+  // vraća tvrdokodirana lozinka iz izvornog koda.
+  if (!input || !serverEnv.appPassword) return false;
   return safeEqual(input.trim(), serverEnv.appPassword);
 }
 
