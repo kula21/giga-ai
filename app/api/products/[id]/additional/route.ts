@@ -38,11 +38,19 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         addedBy: auth.userId,
       }));
 
+    // Težina je TRAJNA (R51/R53): svaki ručni upis nosi trag odakle dolazi i
+    // ide i u giga_weights (manual=true), pa je ne pregazi sljedeći uvoz.
+    const hasWeight = typeof body.weightKg === 'number' && body.weightKg > 0;
     const data: ProductAdditionalData = {
       productId: id,
       fields,
       weightKg: body.weightKg ?? null,
       dimensionsCm: body.dimensionsCm ?? null,
+      weightType: hasWeight ? 'actual' : null,
+      weightSource: hasWeight ? 'agent — ručno uneseno' : null,
+      weightConfidence: hasWeight ? 'high' : null,
+      weightUpdatedAt: hasWeight ? now : null,
+      manual: hasWeight,
       updatedAt: now,
       updatedBy: auth.userId,
     };
@@ -85,10 +93,23 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         updatedBy: auth.userId,
       };
 
+    // Težina je TRAJNA (R51/R53): ručni upis nosi trag i ide u giga_weights.
+    const weightProvided = body.weightKg !== undefined;
+    const nextWeight: number | null = weightProvided ? (body.weightKg ?? null) : existing.weightKg ?? null;
+    const hasWeight = typeof nextWeight === 'number' && nextWeight > 0;
     const data: ProductAdditionalData = {
       ...existing,
-      weightKg: body.weightKg === undefined ? existing.weightKg : body.weightKg,
+      weightKg: nextWeight,
       dimensionsCm: body.dimensionsCm === undefined ? existing.dimensionsCm : body.dimensionsCm,
+      weightType: weightProvided ? (hasWeight ? 'actual' : null) : existing.weightType ?? null,
+      weightSource: weightProvided ? (hasWeight ? 'agent — ručno uneseno' : null) : existing.weightSource ?? null,
+      weightConfidence: weightProvided ? (hasWeight ? 'high' : null) : existing.weightConfidence ?? null,
+      weightUpdatedAt: weightProvided
+        ? hasWeight
+          ? new Date().toISOString()
+          : null
+        : existing.weightUpdatedAt ?? null,
+      manual: weightProvided ? hasWeight : Boolean(existing.manual),
       updatedAt: new Date().toISOString(),
       updatedBy: auth.userId,
     };

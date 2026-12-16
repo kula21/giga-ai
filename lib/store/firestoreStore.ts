@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   AppSettings,
   AssistantTurn,
+  AvailabilityOverride,
   ChatMessage,
   CompanyProcedure,
   CustomerSession,
@@ -11,6 +12,7 @@ import type {
   QuickReply,
   ScraperRun,
   ScraperState,
+  WeightRecord,
 } from '@/lib/domain/types';
 import { emptySessionContext, normalizeSessionContext } from '@/lib/domain/sessionContext';
 import { searchProductCatalog, tokenize } from '@/lib/domain/productSearch';
@@ -58,6 +60,10 @@ const COL = {
   replies: 'giga_replies',
   products: 'giga_products',
   additional: 'giga_productAdditional',
+  /** Ručno stanje dostupnosti — privremeno (R52). */
+  availability: 'giga_availability',
+  /** Trajne težine po šifri (R51/R53). */
+  weights: 'giga_weights',
   quickReplies: 'giga_quickReplies',
   procedures: 'giga_procedures',
   settings: 'giga_settings',
@@ -352,10 +358,46 @@ export class FirestoreStore implements Store {
     return result;
   }
 
+  /** Ručno stanje (R52) se primjenjuje samo pri čitanju — nikad u zapis. */
+  private withAvailabilityOverride(product: Product, override: AvailabilityOverride): Product {
+    return {
+      ...product,
+      availability: {
+        ...product.availability,
+        status: override.status,
+        raw: `Ručno postavljeno od strane agenta (${override.updatedAt})`,
+        checkedAt: override.updatedAt,
+        source: 'manual',
+      },
+    };
+  }
+
+  private async overrideMap(): Promise<Record<string, AvailabilityOverride>> {
+    const { db } = await this.ctx();
+    const snap = await db.collection(COL.availability).get();
+    const out: Record<string, AvailabilityOverride> = {};
+    snap.forEach((doc) => {
+      out[doc.id] = doc.data() as AvailabilityOverride;
+    });
+    return out;
+  }
+
+  private async applyAvailabilityOverrides(products: Product[]): Promise<Product[]> {
+    const overrides = await this.overrideMap();
+    if (!Object.keys(overrides).length) return products;
+    return products.map((product) => {
+      const override = overrides[product.id];
+      return override ? this.withAvailabilityOverride(product, override) : product;
+    });
+  }
+
   async getProduct(productId: string): Promise<Product | null> {
     const { db } = await this.ctx();
     const snap = await db.collection(COL.products).doc(productId).get();
-    return snap.exists ? (snap.data() as Product) : null;
+    const product = snap.exists ? (snap.data() as Product) : null;
+    if (!product) return null;
+    const override = (await this.overrideMap())[productId];
+    return override ? this.withAvailabilityOverride(product, override) : product;
   }
 
   async getProductsByIds(ids: string[]): Promise<Product[]> {
@@ -363,7 +405,7 @@ export class FirestoreStore implements Store {
     if (!ids.length) return [];
     const refs = ids.map((id) => db.collection(COL.products).doc(id));
     const snaps = await db.getAll(...refs);
-    return snaps.filter((s) => s.exists).map((s) => s.data() as Product);
+    return this.applyAvailabilityOverrides(snaps.filter((s) => s.exists).map((s) => s.data() as Product));
   }
 
   async searchProducts(query: string, limit = 8): Promise<Product[]> {
@@ -381,13 +423,14 @@ export class FirestoreStore implements Store {
       const fallback = await db.collection(COL.products).orderBy('name').limit(500).get();
       products = fallback.docs.map((d) => d.data() as Product);
     }
-    return searchProductCatalog(products, query, limit).map((h) => h.product);
+    const hits = searchProductCatalog(products, query, limit).map((h) => h.product);
+    return this.applyAvailabilityOverrides(hits);
   }
 
   async listProducts(limit: number, offset = 0): Promise<Product[]> {
     const { db } = await this.ctx();
     const snap = await db.collection(COL.products).orderBy('name').offset(offset).limit(limit).get();
-    return snap.docs.map((d) => d.data() as Product);
+    return this.applyAvailabilityOverrides(snap.docs.map((d) => d.data() as Product));
   }
 
   async countProducts(): Promise<number> {
@@ -442,7 +485,74 @@ export class FirestoreStore implements Store {
   async saveProductAdditional(data: ProductAdditionalData): Promise<ProductAdditionalData> {
     const { db } = await this.ctx();
     await db.collection(COL.additional).doc(data.productId).set(clean({ ...data, updatedAt: new Date().toISOString() }));
+    await this.syncWeightRecord(data);
     return data;
+  }
+
+  /**
+   * Težina je TRAJNA (R51/R53): ručni upis ide i u giga_weights sa `manual:true`,
+   * pa ga sljedeći uvoz neće pregaziti feedom. null briše i tu kopiju.
+   */
+  private async syncWeightRecord(data: ProductAdditionalData): Promise<void> {
+    const { db } = await this.ctx();
+    const snap = await db.collection(COL.products).doc(data.productId).get();
+    const product = snap.exists ? (snap.data() as Product) : null;
+    const sku = product?.sku ? String(product.sku).trim() : '';
+    if (!sku) return;
+    const hasWeight = typeof data.weightKg === 'number' && data.weightKg > 0;
+    if (!hasWeight) {
+      await db.collection(COL.weights).doc(sku).delete();
+      return;
+    }
+    const record: WeightRecord = {
+      sku,
+      productName: product?.name ?? '',
+      weightKg: data.weightKg,
+      dimensionsCm: data.dimensionsCm ?? null,
+      weightType: data.weightType ?? 'actual',
+      weightSource: data.weightSource ?? 'agent — ručno uneseno',
+      weightConfidence: data.weightConfidence ?? 'high',
+      weightUpdatedAt: data.weightUpdatedAt ?? new Date().toISOString(),
+      manual: true,
+    };
+    await db.collection(COL.weights).doc(sku).set(clean(record));
+  }
+
+  // ---- Ručna dostupnost (privremena, R52) -----------------------------------
+
+  async getAvailabilityOverride(productId: string): Promise<AvailabilityOverride | null> {
+    const { db } = await this.ctx();
+    const snap = await db.collection(COL.availability).doc(productId).get();
+    return snap.exists ? (snap.data() as AvailabilityOverride) : null;
+  }
+
+  async saveAvailabilityOverride(
+    productId: string,
+    status: 'in_stock' | 'out_of_stock',
+    userId: string,
+  ): Promise<AvailabilityOverride> {
+    const { db } = await this.ctx();
+    const override: AvailabilityOverride = {
+      productId,
+      status,
+      updatedAt: new Date().toISOString(),
+      updatedBy: userId,
+    };
+    await db.collection(COL.availability).doc(productId).set(clean(override));
+    return override;
+  }
+
+  async clearAvailabilityOverride(productId: string): Promise<void> {
+    const { db } = await this.ctx();
+    await db.collection(COL.availability).doc(productId).delete();
+  }
+
+  async clearAvailabilityOverrides(): Promise<void> {
+    const { db } = await this.ctx();
+    const snap = await db.collection(COL.availability).get();
+    const batch = db.batch();
+    snap.forEach((doc) => batch.delete(doc.ref));
+    await batch.commit();
   }
 
   async searchProductsWithAdditional(query: string, limit = 8) {

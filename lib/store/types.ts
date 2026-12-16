@@ -1,6 +1,7 @@
 import type {
   AppSettings,
   AssistantTurn,
+  AvailabilityOverride,
   ChatMessage,
   CompanyProcedure,
   CustomerSession,
@@ -88,6 +89,13 @@ export interface Store {
   getProductAdditional(productId: string): Promise<ProductAdditionalData | null>;
   saveProductAdditional(data: ProductAdditionalData): Promise<ProductAdditionalData>;
   searchProductsWithAdditional(query: string, limit?: number): Promise<{ product: Product; additional: ProductAdditionalData | null }[]>;
+
+  // Ručno stanje dostupnosti — privremeno, briše se pri novom uvozu (R52).
+  getAvailabilityOverride(productId: string): Promise<AvailabilityOverride | null>;
+  saveAvailabilityOverride(productId: string, status: 'in_stock' | 'out_of_stock', userId: string): Promise<AvailabilityOverride>;
+  clearAvailabilityOverride(productId: string): Promise<void>;
+  /** Briše SVA ručna stanja — poziva se nakon uspješnog uvoza/sinhronizacije. */
+  clearAvailabilityOverrides(): Promise<void>;
 
   // Quick replies
   listQuickReplies(userId: string): Promise<QuickReply[]>;

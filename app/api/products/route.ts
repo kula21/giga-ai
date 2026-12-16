@@ -1,5 +1,6 @@
 import { requireAuth } from '@/lib/api/auth';
 import { jsonError, ok } from '@/lib/api/errors';
+import { getGridRows, setGridRows } from '@/lib/api/productGridCache';
 import { getStore } from '@/lib/store';
 import { deliveryForWeight } from '@/lib/domain/weightDelivery';
 import { normalizeText, searchProductCatalog } from '@/lib/domain/productSearch';
@@ -38,10 +39,6 @@ function compare(a: Row, b: Row, key: SortKey): number {
   }
 }
 
-/** Sortirana lista se pamti 60 s — listanje i "još" su tada trenutni. */
-const resultCache = new Map<string, { at: number; rows: Row[] }>();
-const RESULT_TTL_MS = 60_000;
-
 export async function GET(req: Request) {
   try {
     const auth = await requireAuth(req);
@@ -70,13 +67,13 @@ export async function GET(req: Request) {
       minPrice === null ? '' : String(minPrice),
       maxPrice === null ? '' : String(maxPrice),
     ].join('|');
-    const cached = resultCache.get(cacheKey);
+    const cachedRows = getGridRows(cacheKey) as Row[] | null;
     const store = getStore();
     // Dostava se računa odmah, da se uz cijenu vidi i njen iznos (R34).
     const settings = await store.getSettings(auth.userId);
     const calculator = settings.calculator;
-    if (cached && Date.now() - cached.at < RESULT_TTL_MS) {
-      const page = cached.rows.slice(offset, offset + limit);
+    if (cachedRows) {
+      const page = cachedRows.slice(offset, offset + limit);
       return ok({
         products: page.map((row) => ({
           ...row.product,
@@ -86,10 +83,10 @@ export async function GET(req: Request) {
           delivery: deliveryForWeight(row.weightKg, calculator),
           views: row.views,
         })),
-        total: cached.rows.length,
+        total: cachedRows.length,
         offset,
         limit,
-        hasMore: offset + page.length < cached.rows.length,
+        hasMore: offset + page.length < cachedRows.length,
       });
     }
 
@@ -167,11 +164,7 @@ export async function GET(req: Request) {
       return compare(a, b, primary) || (second ? compare(a, b, second) : 0) || compare(a, b, 'name');
     });
 
-    resultCache.set(cacheKey, { at: Date.now(), rows });
-    if (resultCache.size > 40) {
-      const oldest = [...resultCache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
-      if (oldest) resultCache.delete(oldest[0]);
-    }
+    setGridRows(cacheKey, rows);
 
     const total = rows.length;
     const page = rows.slice(offset, offset + limit);

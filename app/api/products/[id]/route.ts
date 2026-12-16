@@ -15,10 +15,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const product = await store.getProduct(id);
     if (!product) throw new ApiError(404, 'Proizvod nije pronađen.', 'product_not_found');
     const additional = await store.getProductAdditional(id);
+    const availabilityOverride = await store.getAvailabilityOverride(id);
     const settings = await store.getSettings(auth.userId);
     // Dostava uz proizvod, izracunata iz tezine po tabeli (R32/R34).
     const delivery = deliveryForWeight(additional?.weightKg ?? null, settings.calculator);
-    return ok({ product, additional, delivery });
+    return ok({ product, additional, availabilityOverride, delivery });
   } catch (err) {
     return jsonError(err);
   }

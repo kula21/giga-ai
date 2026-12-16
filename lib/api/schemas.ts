@@ -92,6 +92,16 @@ export const additionalFieldsSchema = z.object({
     .default(null),
 });
 
+/**
+ * Ručno stanje dostupnosti (R52). Samo dvije vrijednosti — agent ili kaže
+ * "dostupno" ili "nedostupno"; sve ostalo dolazi sa giga.ba.
+ */
+export const availabilityStatusSchema = z.enum(['in_stock', 'out_of_stock']);
+
+export const setAvailabilitySchema = z.object({
+  status: availabilityStatusSchema,
+});
+
 /** Samo polja koja se mijenjaju; ostalo ostaje kako je bilo. */
 export const patchAdditionalSchema = z.object({
   weightKg: z.number().min(0).max(2000).nullable().optional(),

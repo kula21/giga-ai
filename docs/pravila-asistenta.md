@@ -340,3 +340,17 @@ Napomene za uređivanje:
 - Kada težina nije poznata, ostaje **prazna** — ne procjenjuje se i ne izmišlja. Za obračun se tada koristi podrazumijevana težina iz Postavki.
 - Razlikuje se **neto** i **bruto** težina: za dostavu se koristi bruto (sa ambalažom) kada je poznata; neto samo kada je jasno označena kao neto.
 - Težina najtraženijih artikala ima prioritet pri provjeri.
+
+**R52 — Ručna dostupnost je privremena (16.12.2026)**
+- Agent može u modalu proizvoda (stranica Proizvodi → Detalji) postaviti stanje **„Dostupno”** ili **„Nedostupno”**.
+- To stanje je **override** — vrijedi do trenutka kad se učitaju novi podaci sa giga.ba (ručni uvoz ili dnevna sinhronizacija), kad automatski biva obrisano i ponovo pobjeđuje stanje sa sajta.
+- Override se **nikad ne upisuje u katalog** (`giga_products`); čuva se odvojeno (`giga_availability`) i primjenjuje se samo pri čitanju.
+- U modalu je uvijek vidljivo da je stanje ručno postavljeno i kada; dugme **„Vrati sa giga.ba”** poništava ručnu izmjenu prije novog uvoza.
+- Asistent kupcu ponavlja stanje onakvog kakvo je trenutno prikazano (R26/R31) — ne najavljuje da je ručno postavljeno.
+
+**R53 — Ručna težina je trajna (16.12.2026)**
+- Težina koju agent unese ili ispravi (modal → **Uredi**, polje „Težina (kg)”) je **TRAJNA** — za razliku od dostupnosti, preživljava svaki uvoz i sinhronizaciju.
+- Čuva se uz proizvod i u evidenciji po šifri (`giga_weights`) sa zastavom `manual: true` i porijeklom `weightSource: "agent — ručno uneseno”`, `weightType: actual`, `weightConfidence: high`.
+- Pri svakom narednom uvozu ručno unesena težina **ima prednost** nad težinom iz feeda (`grams`) — agentova ispravka se ne gubi.
+- Nikad se ne izmišlja: ako agent ne zna težinu, polje ostaje prazno i koristi se podrazumijevana iz Postavki (R51).
+- Brisanje težine (ostavljanje prazne) također se pamti — ne vraća se starosjedilac iz evidencije.

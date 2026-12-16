@@ -5,9 +5,11 @@
  *   --reset     prvo obrise katalog (giga_products, giga_additional) — samo uz potvrdu
  *   --limit N   uvezi samo prvih N proizvoda (proba)
  *
- * Tezine se ne gube: prije uvoza se sve postojece tezine i dimenzije spremaju u
- * giga_weights (kljuc = SKU), a poslije uvoza se ponovo pripajaju proizvodima.
- * Tezina iz feeda (polje `grams`) ima prednost jer je zvanican podatak sajta.
+ * Tezine se ne gube: trajne su u giga_weights (kljuc = SKU). Redoslijed pri
+ * odabiru: ručno unesena težina agenta (manual) > feed (grams) > zapamćena.
+ *
+ * Ručna stanja dostupnosti (giga_availability) su PRIVREMENA i brišu se pri
+ * svakom uvozu — novi podaci sa giga.ba su ponovo mjerodavni (R52/R53).
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +17,8 @@ import { homedir } from 'node:os';
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';
 import { normalizeShopifyProduct, type ShopifyProduct } from '../lib/domain/productNormalize';
-import type { Product } from '../lib/domain/types';
+import { selectWeight } from '../lib/domain/weightSelection';
+import type { Product, WeightRecord } from '../lib/domain/types';
 
 const BASE = 'https://giga.ba';
 const PAGE_SIZE = 250;
@@ -28,17 +31,6 @@ const LIMIT = (() => {
   const i = args.indexOf('--limit');
   return i >= 0 ? Number(args[i + 1]) : Infinity;
 })();
-
-interface WeightEntry {
-  sku: string;
-  productName: string;
-  weightKg: number | null;
-  dimensionsCm: { lengthCm: number | null; widthCm: number | null; heightCm: number | null } | null;
-  weightType: 'actual' | 'estimated' | null;
-  weightSource: string;
-  weightConfidence: string | null;
-  weightUpdatedAt: string;
-}
 
 function loadEnv(): Record<string, string> {
   const out: Record<string, string> = {};
@@ -84,17 +76,22 @@ async function main() {
   console.log('1/4 cuvam postojece tezine…');
   const oldProducts = (await db.ref('giga_products').get()).val() as Record<string, Product> | null;
   const oldAdditional = (await db.ref('giga_additional').get()).val() as Record<string, Record<string, unknown>> | null;
-  const weights: Record<string, WeightEntry> = {};
+  const oldWeights = (await db.ref('giga_weights').get()).val() as Record<string, WeightRecord> | null;
+  const weights: Record<string, WeightRecord> = {};
 
+  // 1) Trajne tezine agenta (manual=true) — pamte se bez obzira na feed (R53).
+  for (const [sku, entry] of Object.entries(oldWeights ?? {})) {
+    if (!entry || typeof entry.weightKg !== 'number' || entry.weightKg <= 0) continue;
+    weights[sku] = { ...entry, sku };
+  }
+  // 2) Naslijedeni zapisi iz giga_additional (stariji uvoz, bez giga_weights).
   for (const [id, product] of Object.entries(oldProducts ?? {})) {
+    const sku = String(product.sku ?? '').trim();
+    if (!sku || weights[sku]) continue;
     const extra = oldAdditional?.[id] ?? {};
     const weightKg = typeof extra.weightKg === 'number' && extra.weightKg > 0 ? extra.weightKg : null;
-    const dims = (extra.dimensionsCm as WeightEntry['dimensionsCm']) ?? null;
+    const dims = (extra.dimensionsCm as WeightRecord['dimensionsCm']) ?? null;
     if (weightKg === null && !dims) continue;
-    const sku = String(product.sku ?? '').trim();
-    if (!sku) continue;
-    const prev = weights[sku];
-    if (prev && prev.weightKg !== null && (weightKg === null || prev.weightKg >= weightKg)) continue;
     weights[sku] = {
       sku,
       productName: product.name ?? '',
@@ -104,9 +101,11 @@ async function main() {
       weightSource: 'interna evidencija',
       weightConfidence: weightKg !== null ? 'high' : null,
       weightUpdatedAt: new Date().toISOString(),
+      manual: false,
     };
   }
-  console.log(`   zapamceno ${Object.keys(weights).length} SKU sa tezinom/dimenzijama`);
+  const manualCount = Object.values(weights).filter((entry) => entry.manual).length;
+  console.log(`   zapamceno ${Object.keys(weights).length} SKU sa tezinom/dimenzijama (od toga ručno unesenih: ${manualCount})`);
   writeFileSync(join('backups', 'weights-master.json'), JSON.stringify({ savedAt: new Date().toISOString(), count: Object.keys(weights).length, items: weights }, null, 1));
 
   // ---- 2. reset kataloga (samo ako je trazeno) --------------------------
@@ -161,33 +160,20 @@ async function main() {
     if (i % 1000 === 0) console.log(`   upisano ${Math.min(i + 200, products.length)} / ${products.length}`);
   }
 
-  // tezine: feed (grams) ima prednost, zatim zapamcena vrijednost po SKU
+  // tezine: ručno unesena (manual) > feed grams > zapamćena (R51/R53)
   let fromFeed = 0;
   let fromMemory = 0;
+  let fromManual = 0;
   const weightBatch: Record<string, unknown> = {};
   for (const product of products) {
     if (!product.sku) continue;
     const feed = feedGrams[product.sku];
-    const memory = weights[product.sku];
-    let entry: WeightEntry | null = null;
-
-    if (feed && feed.grams > 0) {
-      fromFeed += 1;
-      entry = {
-        sku: product.sku,
-        productName: product.name,
-        weightKg: Math.round((feed.grams / 1000) * 1000) / 1000,
-        dimensionsCm: memory?.dimensionsCm ?? null,
-        weightType: 'actual',
-        weightSource: 'giga.ba (podatak sa sajta)',
-        weightConfidence: 'high',
-        weightUpdatedAt: now,
-      };
-    } else if (memory) {
-      fromMemory += 1;
-      entry = { ...memory, productName: product.name, weightUpdatedAt: memory.weightUpdatedAt ?? now };
-    }
+    const memory = weights[product.sku] ?? null;
+    const entry = selectWeight(feed && feed.grams > 0 ? feed.grams : null, memory, now);
     if (!entry) continue;
+    if (entry.manual) fromManual += 1;
+    else if (feed && feed.grams > 0) fromFeed += 1;
+    else fromMemory += 1;
 
     weightBatch[`giga_weights/${product.sku}`] = entry;
     weightBatch[`giga_additional/${product.id}/productId`] = product.id;
@@ -197,6 +183,7 @@ async function main() {
     weightBatch[`giga_additional/${product.id}/weightSource`] = entry.weightSource;
     weightBatch[`giga_additional/${product.id}/weightConfidence`] = entry.weightConfidence;
     weightBatch[`giga_additional/${product.id}/weightUpdatedAt`] = entry.weightUpdatedAt;
+    weightBatch[`giga_additional/${product.id}/manual`] = Boolean(entry.manual);
     weightBatch[`giga_additional/${product.id}/updatedAt`] = now;
     weightBatch[`giga_additional/${product.id}/updatedBy`] = 'uvoz';
   }
@@ -207,7 +194,16 @@ async function main() {
     for (const k of keys.slice(i, i + 200)) batch[k] = weightBatch[k];
     await db.ref().update(batch);
   }
-  console.log(`   tezina iz feeda: ${fromFeed} | iz zapamcenih: ${fromMemory}`);
+  console.log(`   tezina: ručno unesenih ${fromManual} | iz feeda ${fromFeed} | zapamćenih ${fromMemory}`);
+
+  // Ručna stanja dostupnosti su privremena (R52) — novi podaci sa giga.ba su
+  // upravo učitani, pa ponovo pobjeđuju. Težine se NE diraju (trajne su).
+  const overridden = (await db.ref('giga_availability').get()).val() as Record<string, unknown> | null;
+  const overrideCount = Object.keys(overridden ?? {}).length;
+  if (overrideCount) {
+    await db.ref('giga_availability').remove();
+    console.log(`   obrisano ručnih stanja dostupnosti: ${overrideCount}`);
+  }
 
   const total = Object.keys(((await db.ref('giga_products').get()).val() as Record<string, unknown>) ?? {}).length;
   console.log(`GOTOVO. Proizvoda u bazi: ${total}`);

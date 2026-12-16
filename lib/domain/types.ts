@@ -139,6 +139,36 @@ export interface ProductAvailability {
   quantity?: number | null;
 }
 
+/**
+ * Ručno postavljeno stanje dostupnosti (agent u modalu proizvoda).
+ * PRIVREMENO je: briše se čim se učitaju novi podaci sa giga.ba (uvoz ili
+ * sinhronizacija), jer stanje sa sajta ponovo ima prednost (R52).
+ */
+export interface AvailabilityOverride {
+  productId: string;
+  status: 'in_stock' | 'out_of_stock';
+  updatedAt: string;
+  updatedBy: string;
+}
+
+/**
+ * Trajni zapis težine po šifri (giga_weights). Težina je jedino polje koje
+ * smije dolaziti izvan giga.ba (R51), a ručno unesena težina je TRAJNA —
+ * preživljava svaki uvoz i ima prednost nad feedom (R53).
+ */
+export interface WeightRecord {
+  sku: string;
+  productName: string;
+  weightKg: number | null;
+  dimensionsCm: ProductDimensions | null;
+  weightType: 'actual' | 'estimated' | null;
+  weightSource: string;
+  weightConfidence: string | null;
+  weightUpdatedAt: string;
+  /** `true` = agent je ručno unio/izmijenio — ima prednost nad feedom. */
+  manual?: boolean;
+}
+
 export type ExtractionStatus = 'complete' | 'incomplete' | 'failed';
 
 export interface Product {
@@ -204,6 +234,8 @@ export interface ProductAdditionalData {
   weightConfidence?: 'high' | 'medium' | 'low' | null;
   /** When the weight was last verified. */
   weightUpdatedAt?: string | null;
+  /** `true` = težinu je ručno unio agent — TRAJNA je, uvoz je ne pregazi (R53). */
+  manual?: boolean;
   updatedAt: string;
   updatedBy: string;
 }

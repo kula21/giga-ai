@@ -132,6 +132,14 @@ export async function runScrape(options: RunScrapeOptions): Promise<RunScrapeRes
       run.errors.push({ message: failure.error, at: new Date().toISOString(), context: failure.productId ?? undefined });
     }
 
+    // Ručna stanja dostupnosti su privremena (R52): novi podaci sa giga.ba su
+    // upravo učitani, pa ponovo pobjeđuju. Težine se NE diraju (trajne, R53).
+    // Briše se samo kada je osvježen CIJELI katalog (nije test mode).
+    if (options.mode !== 'test') {
+      await store.clearAvailabilityOverrides();
+      log('ručna stanja dostupnosti su obrisana — mjerodavno je stanje sa giga.ba');
+    }
+
     const finishedAt = new Date();
     run.finishedAt = finishedAt.toISOString();
     run.durationMs = finishedAt.getTime() - startedAt.getTime();

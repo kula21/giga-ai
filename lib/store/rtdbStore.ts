@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   AppSettings,
   AssistantTurn,
+  AvailabilityOverride,
   ChatMessage,
   CompanyProcedure,
   CustomerSession,
@@ -11,6 +12,7 @@ import type {
   QuickReply,
   ScraperRun,
   ScraperState,
+  WeightRecord,
 } from '@/lib/domain/types';
 import { emptySessionContext, normalizeSessionContext } from '@/lib/domain/sessionContext';
 import { searchProductCatalog } from '@/lib/domain/productSearch';
@@ -83,6 +85,10 @@ const P = {
   settings: 'giga_settings',
   products: 'giga_products',
   additional: 'giga_additional',
+  /** Ručno stanje dostupnosti — PRIVREMENO, briše se pri svakom uvozu (R52). */
+  availability: 'giga_availability',
+  /** Trajne težine po šifri (R51/R53). */
+  weights: 'giga_weights',
   productViews: 'giga_productViews',
   runs: 'giga_runs',
   audit: 'giga_audit',
@@ -192,6 +198,8 @@ function mergeDefaults<T>(defaults: T, stored: unknown): T {
 const CATALOG_TTL_MS = 10 * 60_000;
 /** Tezina/dimenzije/specifikacije: jedan read za sve, osvjezi se poslije 30 s. */
 const ADDITIONAL_TTL_MS = 30_000;
+/** Ručna stanja dostupnosti: mali čvor, isti TTL kao additional. */
+const OVERRIDE_TTL_MS = 30_000;
 /** Postavke (tarife dostave, zig) — citale su se na svakom zahtjevu. */
 const SETTINGS_TTL_MS = 20_000;
 
@@ -202,6 +210,8 @@ export class RtdbStore implements Store {
   private catalogLoading: Promise<Product[]> | null = null;
   private additionalCache: { at: number; map: Record<string, ProductAdditionalData> } | null = null;
   private additionalLoading: Promise<Record<string, ProductAdditionalData>> | null = null;
+  private overrideCache: { at: number; map: Record<string, AvailabilityOverride> } | null = null;
+  private overrideLoading: Promise<Record<string, AvailabilityOverride>> | null = null;
   private settingsCache = new Map<string, { at: number; value: AppSettings }>();
 
   private async ctx() {
@@ -255,6 +265,63 @@ export class RtdbStore implements Store {
       }
     })();
     return this.additionalLoading;
+  }
+
+  private async overrideMap(): Promise<Record<string, AvailabilityOverride>> {
+    const fresh = this.overrideCache && Date.now() - this.overrideCache.at < OVERRIDE_TTL_MS;
+    if (fresh) return this.overrideCache!.map;
+    if (this.overrideCache && !this.overrideLoading) {
+      void this.refreshOverrides();
+      return this.overrideCache.map;
+    }
+    return this.refreshOverrides();
+  }
+
+  private async refreshOverrides(): Promise<Record<string, AvailabilityOverride>> {
+    if (this.overrideLoading) return this.overrideLoading;
+    this.overrideLoading = (async () => {
+      try {
+        const map = (await this.readValue<Record<string, AvailabilityOverride>>(P.availability)) ?? {};
+        this.overrideCache = { at: Date.now(), map };
+        return map;
+      } catch {
+        return this.overrideCache?.map ?? {};
+      } finally {
+        this.overrideLoading = null;
+      }
+    })();
+    return this.overrideLoading;
+  }
+
+  private invalidateOverrides(): void {
+    this.overrideCache = null;
+  }
+
+  /**
+   * Ručno stanje (R52) se primjenjuje SAMO pri čitanju — nikad se ne upisuje u
+   * giga_products, pa novi podaci sa giga.ba (uvoz/sinhronizacija) samim tim
+   * vraćaju sajtovo stanje. Izvor se označava kao 'manual' da je vidljivo.
+   */
+  private withAvailabilityOverride(product: Product, override: AvailabilityOverride): Product {
+    return {
+      ...product,
+      availability: {
+        ...product.availability,
+        status: override.status,
+        raw: `Ručno postavljeno od strane agenta (${override.updatedAt})`,
+        checkedAt: override.updatedAt,
+        source: 'manual',
+      },
+    };
+  }
+
+  private async applyAvailabilityOverrides(products: Product[]): Promise<Product[]> {
+    const overrides = await this.overrideMap();
+    if (!Object.keys(overrides).length) return products;
+    return products.map((product) => {
+      const override = overrides[product.id];
+      return override ? this.withAvailabilityOverride(product, override) : product;
+    });
   }
 
   private async catalog(): Promise<Product[]> {
@@ -560,24 +627,32 @@ export class RtdbStore implements Store {
 
   async getProduct(productId: string): Promise<Product | null> {
     const raw = await this.readValue<Product>(`${P.products}/${productId}`);
-    return raw ? reviveProduct(raw) : null;
+    const product = raw ? reviveProduct(raw) : null;
+    if (!product) return null;
+    const overrides = await this.overrideMap();
+    const override = overrides[productId];
+    return override ? this.withAvailabilityOverride(product, override) : product;
   }
 
   async getProductsByIds(ids: string[]): Promise<Product[]> {
     if (!ids.length) return [];
     const catalog = await this.catalog();
     const index = new Map(catalog.map((p) => [p.id, p]));
-    return ids.map((id) => index.get(id)).filter((p): p is Product => Boolean(p));
+    return this.applyAvailabilityOverrides(
+      ids.map((id) => index.get(id)).filter((p): p is Product => Boolean(p)),
+    );
   }
 
   async searchProducts(query: string, limit = 8): Promise<Product[]> {
     const catalog = await this.catalog();
-    return searchProductCatalog(catalog, query, limit).map((hit) => hit.product);
+    const hits = searchProductCatalog(catalog, query, limit).map((hit) => hit.product);
+    return this.applyAvailabilityOverrides(hits);
   }
 
   async listProducts(limit: number, offset = 0): Promise<Product[]> {
     const catalog = await this.catalog();
-    return [...catalog].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')).slice(offset, offset + limit);
+    const page = [...catalog].sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '')).slice(offset, offset + limit);
+    return this.applyAvailabilityOverrides(page);
   }
 
   async countProducts(): Promise<number> {
@@ -624,7 +699,37 @@ export class RtdbStore implements Store {
         map: { ...this.additionalCache.map, [data.productId]: data },
       };
     }
+    await this.syncWeightRecord(data);
     return data;
+  }
+
+  /**
+   * Težina je TRAJNA (R51/R53): svaki ručni upis ide i u giga_weights sa
+   * `manual: true`, pa ga sljedeći uvoz neće pregaziti feedom. Obrisana težina
+   * (null) briše se i iz giga_weights da se ne vrati iz pamćenja.
+   */
+  private async syncWeightRecord(data: ProductAdditionalData): Promise<void> {
+    const product = await this.readValue<Product>(`${P.products}/${data.productId}`);
+    const sku = product?.sku ? String(product.sku).trim() : '';
+    if (!sku) return;
+    const hasWeight = typeof data.weightKg === 'number' && data.weightKg > 0;
+    if (!hasWeight) {
+      const ref = await this.ref(`${P.weights}/${sku}`);
+      await ref.remove();
+      return;
+    }
+    const record: WeightRecord = {
+      sku,
+      productName: product?.name ?? '',
+      weightKg: data.weightKg,
+      dimensionsCm: data.dimensionsCm ?? null,
+      weightType: data.weightType ?? 'actual',
+      weightSource: data.weightSource ?? 'agent — ručno uneseno',
+      weightConfidence: data.weightConfidence ?? 'high',
+      weightUpdatedAt: data.weightUpdatedAt ?? new Date().toISOString(),
+      manual: true,
+    };
+    await this.writeValue(`${P.weights}/${sku}`, record);
   }
 
   async searchProductsWithAdditional(query: string, limit = 8) {
@@ -632,6 +737,41 @@ export class RtdbStore implements Store {
     return Promise.all(
       hits.map(async (product) => ({ product, additional: await this.getProductAdditional(product.id) })),
     );
+  }
+
+  // ---- Ručna dostupnost (privremena, R52) -----------------------------------
+
+  async getAvailabilityOverride(productId: string): Promise<AvailabilityOverride | null> {
+    const overrides = await this.overrideMap();
+    return overrides[productId] ?? null;
+  }
+
+  async saveAvailabilityOverride(
+    productId: string,
+    status: 'in_stock' | 'out_of_stock',
+    userId: string,
+  ): Promise<AvailabilityOverride> {
+    const override: AvailabilityOverride = {
+      productId,
+      status,
+      updatedAt: new Date().toISOString(),
+      updatedBy: userId,
+    };
+    await this.writeValue(`${P.availability}/${productId}`, override);
+    this.invalidateOverrides();
+    return override;
+  }
+
+  async clearAvailabilityOverride(productId: string): Promise<void> {
+    const ref = await this.ref(`${P.availability}/${productId}`);
+    await ref.remove();
+    this.invalidateOverrides();
+  }
+
+  async clearAvailabilityOverrides(): Promise<void> {
+    const ref = await this.ref(P.availability);
+    await ref.remove();
+    this.invalidateOverrides();
   }
 
   // ---- Quick replies -----------------------------------------------------

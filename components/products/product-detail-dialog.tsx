@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { Boxes, Check, Copy, ExternalLink, ImageOff, PackageX, Pencil, Plus, Trash2, Truck, X } from 'lucide-react';
+import { Boxes, Check, Copy, ExternalLink, ImageOff, PackageX, Pencil, Plus, RefreshCw, Trash2, Truck, X } from 'lucide-react';
 
 import { apiFetch } from '@/lib/client/api';
 import { quoteForQuantity } from '@/lib/domain/quantityQuote';
@@ -12,6 +12,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/toast';
 import { formatMoney } from '@/lib/domain/money';
 import { formatDate, relativeTime } from '@/lib/utils';
+import type { AvailabilityOverride } from '@/lib/domain/types';
 
 type Row = AdditionalProductField & { tempId: string };
 
@@ -352,6 +353,15 @@ export function ProductDetailDialog({
   const [editing, setEditing] = React.useState(false);
   const [updatedAt, setUpdatedAt] = React.useState<string | null>(null);
   const [updatedBy, setUpdatedBy] = React.useState<string | null>(null);
+  const [override, setOverride] = React.useState<AvailabilityOverride | null>(null);
+  const [savingStock, setSavingStock] = React.useState(false);
+  /** Trag o težini: odakle dolazi i kada je zadnji put mijenjana (R51/R53). */
+  const [weightInfo, setWeightInfo] = React.useState<{
+    source: string | null;
+    type: string | null;
+    at: string | null;
+    manual: boolean;
+  } | null>(null);
   const [tiers, setTiers] = React.useState<Tier[]>([]);
   const [fallbackKg, setFallbackKg] = React.useState<number | null>(null);
   const [discountRules, setDiscountRules] = React.useState<{ minQuantity: number; percent: number }[]>([]);
@@ -399,7 +409,11 @@ export function ProductDetailDialog({
     let cancelled = false;
     setLoading(true);
     setEditing(false);
-    apiFetch<{ product: Product; additional: ProductAdditionalData | null }>(`/api/products/${productId}`)
+    apiFetch<{
+      product: Product;
+      additional: ProductAdditionalData | null;
+      availabilityOverride: AvailabilityOverride | null;
+    }>(`/api/products/${productId}`)
       .then((data) => {
         if (cancelled) return;
         setProduct(data.product);
@@ -422,6 +436,13 @@ export function ProductDetailDialog({
         });
         setUpdatedAt(data.additional?.updatedAt ?? null);
         setUpdatedBy((data.additional as { updatedBy?: string | null } | null)?.updatedBy ?? null);
+        setOverride(data.availabilityOverride ?? null);
+        setWeightInfo({
+          source: data.additional?.weightSource ?? null,
+          type: data.additional?.weightType ?? null,
+          at: data.additional?.weightUpdatedAt ?? null,
+          manual: Boolean(data.additional?.manual),
+        });
         setSavedSnapshot(
           JSON.stringify({
             weightKg: data.additional?.weightKg ?? null,
@@ -583,6 +604,12 @@ export function ProductDetailDialog({
         widthCm: data.additional.dimensionsCm?.widthCm ?? null,
         heightCm: data.additional.dimensionsCm?.heightCm ?? null,
       });
+      setWeightInfo({
+        source: data.additional.weightSource ?? null,
+        type: data.additional.weightType ?? null,
+        at: data.additional.weightUpdatedAt ?? null,
+        manual: Boolean(data.additional.manual),
+      });
       setUpdatedAt(data.additional.updatedAt ?? null);
       setSavedSnapshot(
         JSON.stringify({
@@ -607,6 +634,52 @@ export function ProductDetailDialog({
 
   const stock = product ? stockBadge(product) : null;
   const onStock = product?.availability?.status === 'in_stock';
+
+  /** Ručno stanje dostupnosti (R52) — vrijedi do sljedećeg uvoza sa giga.ba. */
+  const setStock = async (status: 'in_stock' | 'out_of_stock') => {
+    if (!product) return;
+    setSavingStock(true);
+    try {
+      const data = await apiFetch<{ override: AvailabilityOverride; product: Product }>(
+        `/api/products/${product.id}/availability`,
+        { method: 'PUT', body: JSON.stringify({ status }) },
+      );
+      setOverride(data.override);
+      setProduct(data.product);
+      toast({
+        title: 'Stanje sačuvano',
+        description:
+          status === 'in_stock'
+            ? 'Artikal je označen dostupnim — vrijedi do sljedećeg uvoza sa giga.ba.'
+            : 'Artikal je označen nedostupnim — vrijedi do sljedećeg uvoza sa giga.ba.',
+      });
+      onSaved();
+    } catch (err) {
+      toast({ title: 'Nije sačuvano', description: (err as Error).message, tone: 'error' });
+    } finally {
+      setSavingStock(false);
+    }
+  };
+
+  /** Vraća stanje sa giga.ba (briše ručnu izmjenu). */
+  const resetStock = async () => {
+    if (!product) return;
+    setSavingStock(true);
+    try {
+      const data = await apiFetch<{ override: null; product: Product }>(
+        `/api/products/${product.id}/availability`,
+        { method: 'DELETE' },
+      );
+      setOverride(null);
+      setProduct(data.product);
+      toast({ title: 'Vraćeno na stanje sa giga.ba' });
+      onSaved();
+    } catch (err) {
+      toast({ title: 'Nije uspjelo', description: (err as Error).message, tone: 'error' });
+    } finally {
+      setSavingStock(false);
+    }
+  };
   const specs = product ? Object.entries(product.specifications ?? {}) : [];
   const dimsText = [
     num(dims.lengthCm) ? `D ${dims.lengthCm}` : null,
@@ -766,7 +839,11 @@ export function ProductDetailDialog({
                             Težina <span className="font-semibold">{weightKg} kg</span>
                             <span className="text-muted-foreground">
                               {' '}
-                              ({updatedBy === 'uvoz' ? 'automatski' : 'uneseno ručno'})
+                              (
+                              {weightInfo?.manual
+                                ? 'ručno unesena — trajna, uvoz je ne mijenja'
+                                : (weightInfo?.source ?? 'sa giga.ba')}
+                              )
                             </span>
                           </>
                         ) : (
@@ -894,6 +971,79 @@ export function ProductDetailDialog({
                       tiers={tiers}
                       rules={discountRules}
                     />
+
+                    {/* --- Ručno stanje dostupnosti (R52): privremeno, do sljedećeg uvoza --- */}
+                    <div className="rounded-lg border p-2">
+                      <SectionTitle>Stanje dostupnosti (ručno, privremeno)</SectionTitle>
+                      {override ? (
+                        <p className="mb-1.5 text-[10.5px] text-muted-foreground">
+                          Ručno postavljeno {relativeTime(override.updatedAt)} — vrijedi do sljedećeg
+                          uvoza sa giga.ba, tada se vraća sajtovo stanje.
+                        </p>
+                      ) : (
+                        <p className="mb-1.5 text-[10.5px] text-muted-foreground">
+                          Stanje dolazi sa giga.ba. Ovdje ga možete privremeno promijeniti —
+                          izmjena vrijedi dok se ne učitaju novi podaci sa giga.ba.
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant={override?.status === 'in_stock' ? 'primary' : 'secondary'}
+                          disabled={savingStock}
+                          onClick={() => void setStock('in_stock')}
+                          title="Označi da je artikal dostupan (privremeno)"
+                        >
+                          <Check className="h-3.5 w-3.5" /> Dostupno
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={override?.status === 'out_of_stock' ? 'danger' : 'secondary'}
+                          disabled={savingStock}
+                          onClick={() => void setStock('out_of_stock')}
+                          title="Označi da artikal NIJE dostupan (privremeno)"
+                        >
+                          <PackageX className="h-3.5 w-3.5" /> Nedostupno
+                        </Button>
+                        {override ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={savingStock}
+                            onClick={() => void resetStock()}
+                            title="Vrati stanje sa giga.ba"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" /> Vrati sa giga.ba
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {/* --- Težina: TRAJNA (R51/R53) — mijenja se u "Uredi" --- */}
+                    <div className="rounded-lg border p-2">
+                      <SectionTitle>Težina (trajna, za dostavu)</SectionTitle>
+                      <div className="flex items-baseline gap-2">
+                        <span className="text-[19px] font-semibold leading-none tabular-nums">
+                          {weightKg !== null ? `${weightKg} kg` : '—'}
+                        </span>
+                        <span className="text-[10px] text-muted-foreground">
+                          {weightKg === null
+                            ? 'nije unesena'
+                            : weightInfo?.manual
+                              ? 'ručno unesena — trajna, uvoz je ne mijenja'
+                              : (weightInfo?.source ?? 'sa giga.ba')}
+                        </span>
+                        {weightInfo?.at ? (
+                          <span className="ml-auto text-[10px] text-muted-foreground">
+                            zadnja izmjena: {formatDate(weightInfo.at)} ({relativeTime(weightInfo.at)})
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-[10px] text-muted-foreground">
+                        Težina se čuva trajno i preživljava svaki uvoz kataloga. Mijenja se preko
+                        <span className="font-medium"> Uredi</span> u zaglavlju.
+                      </p>
+                    </div>
 
 
                     {!onStock ? (

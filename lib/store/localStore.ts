@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   AppSettings,
   AssistantTurn,
+  AvailabilityOverride,
   ChatMessage,
   CompanyProcedure,
   CustomerSession,
@@ -14,6 +15,7 @@ import type {
   QuickReply,
   ScraperRun,
   ScraperState,
+  WeightRecord,
 } from '@/lib/domain/types';
 import { emptySessionContext, normalizeSessionContext } from '@/lib/domain/sessionContext';
 import { searchProductCatalog } from '@/lib/domain/productSearch';
@@ -43,6 +45,10 @@ interface LocalDb {
   replies: Record<string, GeneratedReply[]>;
   products: Record<string, Product>;
   productAdditional: Record<string, ProductAdditionalData>;
+  /** Ručno stanje dostupnosti — privremeno, briše se pri uvozu (R52). */
+  availabilityOverrides: Record<string, AvailabilityOverride>;
+  /** Trajne težine po šifri (R51/R53). */
+  weights: Record<string, WeightRecord>;
   quickReplies: Record<string, QuickReply>;
   procedures: Record<string, CompanyProcedure>;
   settings: Record<string, AppSettings>;
@@ -61,6 +67,8 @@ function defaultDb(): LocalDb {
     replies: {},
     products: {},
     productAdditional: {},
+    availabilityOverrides: {},
+    weights: {},
     quickReplies: {},
     procedures: {},
     settings: {},
@@ -80,7 +88,7 @@ export class LocalStore implements Store {
   private readonly lockPath: string;
 
   constructor(dir = process.env.LOCAL_DATA_DIR || '.data') {
-    this.filePath = path.join(process.cwd(), dir, 'db.json');
+    this.filePath = path.resolve(process.cwd(), dir, 'db.json');
     this.lockPath = `${this.filePath}.lock`;
     this.db = defaultDb();
   }
@@ -385,26 +393,56 @@ export class LocalStore implements Store {
     return result;
   }
 
+  /** Ručno stanje (R52) se primjenjuje samo pri čitanju — nikad u zapis. */
+  private withAvailabilityOverride(product: Product, override: AvailabilityOverride): Product {
+    return {
+      ...product,
+      availability: {
+        ...product.availability,
+        status: override.status,
+        raw: `Ručno postavljeno od strane agenta (${override.updatedAt})`,
+        checkedAt: override.updatedAt,
+        source: 'manual',
+      },
+    };
+  }
+
+  private applyAvailabilityOverrides(products: Product[]): Product[] {
+    const overrides = this.db.availabilityOverrides ?? {};
+    if (!Object.keys(overrides).length) return products;
+    return products.map((product) => {
+      const override = overrides[product.id];
+      return override ? this.withAvailabilityOverride(product, override) : product;
+    });
+  }
+
   async getProduct(productId: string): Promise<Product | null> {
     await this.load();
-    return this.db.products[productId] ?? null;
+    const product = this.db.products[productId] ?? null;
+    if (!product) return null;
+    const override = (this.db.availabilityOverrides ?? {})[productId];
+    return override ? this.withAvailabilityOverride(product, override) : product;
   }
 
   async getProductsByIds(ids: string[]): Promise<Product[]> {
     await this.load();
-    return ids.map((id) => this.db.products[id]).filter((p): p is Product => Boolean(p));
+    return this.applyAvailabilityOverrides(
+      ids.map((id) => this.db.products[id]).filter((p): p is Product => Boolean(p)),
+    );
   }
 
   async searchProducts(query: string, limit = 8): Promise<Product[]> {
     await this.load();
-    return searchProductCatalog(Object.values(this.db.products), query, limit).map((h) => h.product);
+    const hits = searchProductCatalog(Object.values(this.db.products), query, limit).map((h) => h.product);
+    return this.applyAvailabilityOverrides(hits);
   }
 
   async listProducts(limit: number, offset = 0): Promise<Product[]> {
     await this.load();
-    return Object.values(this.db.products)
+    const page = Object.values(this.db.products)
       .sort((a, b) => a.name.localeCompare(b.name))
       .slice(offset, offset + limit);
+    return this.applyAvailabilityOverrides(page);
   }
 
   async countProducts(): Promise<number> {
@@ -445,8 +483,35 @@ export class LocalStore implements Store {
   async saveProductAdditional(data: ProductAdditionalData): Promise<ProductAdditionalData> {
     await this.load();
     this.db.productAdditional[data.productId] = data;
+    await this.syncWeightRecord(data);
     await this.persist();
     return data;
+  }
+
+  /**
+   * Težina je TRAJNA (R51/R53): ručni upis ide i u weights sa `manual: true`,
+   * pa ga sljedeći uvoz neće pregaziti feedom. null briše i tu kopiju.
+   */
+  private async syncWeightRecord(data: ProductAdditionalData): Promise<void> {
+    const product = this.db.products[data.productId];
+    const sku = product?.sku ? String(product.sku).trim() : '';
+    if (!sku) return;
+    const hasWeight = typeof data.weightKg === 'number' && data.weightKg > 0;
+    if (!hasWeight) {
+      delete this.db.weights[sku];
+      return;
+    }
+    this.db.weights[sku] = {
+      sku,
+      productName: product?.name ?? '',
+      weightKg: data.weightKg,
+      dimensionsCm: data.dimensionsCm ?? null,
+      weightType: data.weightType ?? 'actual',
+      weightSource: data.weightSource ?? 'agent — ručno uneseno',
+      weightConfidence: data.weightConfidence ?? 'high',
+      weightUpdatedAt: data.weightUpdatedAt ?? new Date().toISOString(),
+      manual: true,
+    };
   }
 
   async searchProductsWithAdditional(query: string, limit = 8) {
@@ -454,6 +519,44 @@ export class LocalStore implements Store {
     return Promise.all(
       products.map(async (product) => ({ product, additional: await this.getProductAdditional(product.id) })),
     );
+  }
+
+  // ---- Ručna dostupnost (privremena, R52) -----------------------------------
+
+  async getAvailabilityOverride(productId: string): Promise<AvailabilityOverride | null> {
+    await this.load();
+    return (this.db.availabilityOverrides ?? {})[productId] ?? null;
+  }
+
+  async saveAvailabilityOverride(
+    productId: string,
+    status: 'in_stock' | 'out_of_stock',
+    userId: string,
+  ): Promise<AvailabilityOverride> {
+    await this.load();
+    const override: AvailabilityOverride = {
+      productId,
+      status,
+      updatedAt: new Date().toISOString(),
+      updatedBy: userId,
+    };
+    this.db.availabilityOverrides = { ...(this.db.availabilityOverrides ?? {}), [productId]: override };
+    await this.persist();
+    return override;
+  }
+
+  async clearAvailabilityOverride(productId: string): Promise<void> {
+    await this.load();
+    if (this.db.availabilityOverrides?.[productId]) {
+      delete this.db.availabilityOverrides[productId];
+      await this.persist();
+    }
+  }
+
+  async clearAvailabilityOverrides(): Promise<void> {
+    await this.load();
+    this.db.availabilityOverrides = {};
+    await this.persist();
   }
 
   private async ensureUserConfig(userId: string): Promise<void> {
