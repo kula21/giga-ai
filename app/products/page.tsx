@@ -465,6 +465,25 @@ export default function ProductsPage() {
                     >
                       <Eye className="h-3 w-3" /> Detalji
                     </button>
+                    {/* Žuto dugme: samo navigacija na artikal po šifri — ništa se
+                        sa te strane ne čita niti šalje. */}
+                    <a
+                      href={
+                        product.sku
+                          ? `https://gigahub.ba/article/${encodeURIComponent(product.sku)}/a`
+                          : 'https://gigahub.ba/admin/articles'
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                      title={
+                        product.sku
+                          ? `Nova pošiljka — otvara artikal ${product.sku}`
+                          : 'Nova pošiljka — artikal nema šifru, pa se otvara spisak artikala'
+                      }
+                      className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-amber-400 bg-amber-400 px-1.5 text-[10px] font-semibold text-blue-900 transition-colors hover:bg-amber-300"
+                    >
+                      <Truck className="h-3 w-3 text-blue-700" /> Nova pošiljka
+                    </a>
                   </div>
                   </div>
                 </li>
