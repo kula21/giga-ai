@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { ArrowDownWideNarrow, Calculator, Check, Eye, ChevronDown, Filter, ImageOff, Package, PackageX, RefreshCw, Search, Truck, X } from 'lucide-react';
+import { ArrowDownWideNarrow, Calculator, Check, Copy, Eye, ChevronDown, Filter, ImageOff, Package, PackageX, RefreshCw, Search, Truck, X } from 'lucide-react';
 import { apiFetch } from '@/lib/client/api';
 import type { CalculatorConfig, Product } from '@/lib/domain/types';
 import { Badge, Button, EmptyState, Input, Spinner } from '@/components/ui/primitives';
@@ -13,6 +13,7 @@ import { SearchSelect } from '@/components/ui/search-select';
 import { useRouter } from 'next/navigation';
 import { useToast } from '@/components/ui/toast';
 import { formatMoney } from '@/lib/domain/money';
+import { copyText } from '@/lib/clipboard';
 import { cn } from '@/lib/utils';
 
 const PAGE_SIZE = 36;
@@ -60,6 +61,18 @@ const stockOf = (product: Product) => {
 export default function ProductsPage() {
   const { toast } = useToast();
   const router = useRouter();
+
+  /** Kopira naziv artikla iz kartice da ga agent nalijepi u razgovor. */
+  const copyProductName = async (name: string) => {
+    const ok = await copyText(name);
+    if (ok) toast({ title: 'Naziv kopiran', description: name, tone: 'success' });
+    else
+      toast({
+        title: 'Kopiranje nije uspjelo',
+        description: 'Selektujte tekst ručno i kopirajte (Ctrl+C).',
+        tone: 'error',
+      });
+  };
   const [query, setQuery] = React.useState(() =>
     typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('q') ?? ''),
   );
@@ -467,25 +480,35 @@ export default function ProductsPage() {
                         <Eye className="h-3 w-3" /> Detalji
                       </button>
                     </div>
-                    {/* Žuto dugme: samo navigacija na artikal po šifri — ništa se
-                        sa te strane ne čita niti šalje. */}
-                    <a
-                      href={
-                        product.sku
-                          ? `https://gigahub.ba/article/${encodeURIComponent(product.sku)}/a`
-                          : 'https://gigahub.ba/admin/articles'
-                      }
-                      target="_blank"
-                      rel="noreferrer"
-                      title={
-                        product.sku
-                          ? `Nova pošiljka — otvara artikal ${product.sku}`
-                          : 'Nova pošiljka — artikal nema šifru, pa se otvara spisak artikala'
-                      }
-                      className="flex h-6 w-full items-center justify-center gap-1 rounded-md border border-amber-400 bg-transparent px-1.5 text-[10px] font-semibold text-amber-500 transition-colors hover:bg-amber-400/10 hover:border-amber-500 hover:text-amber-400"
-                    >
-                      <Truck className="h-3 w-3" /> Nova pošiljka
-                    </a>
+                    <div className="flex gap-1">
+                      {/* Žuto dugme: samo navigacija na artikal po šifri — ništa se
+                          sa te strane ne čita niti šalje. */}
+                      <a
+                        href={
+                          product.sku
+                            ? `https://gigahub.ba/article/${encodeURIComponent(product.sku)}/a`
+                            : 'https://gigahub.ba/admin/articles'
+                        }
+                        target="_blank"
+                        rel="noreferrer"
+                        title={
+                          product.sku
+                            ? `Nova pošiljka — otvara artikal ${product.sku}`
+                            : 'Nova pošiljka — artikal nema šifru, pa se otvara spisak artikala'
+                        }
+                        className="flex h-6 flex-1 items-center justify-center gap-1 rounded-md border border-amber-400 bg-transparent px-1.5 text-[10px] font-semibold text-amber-500 transition-colors hover:bg-amber-400/10 hover:border-amber-500 hover:text-amber-400"
+                      >
+                        <Truck className="h-3 w-3" /> Nova pošiljka
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void copyProductName(product.name)}
+                        title="Kopiraj naziv artikla"
+                        className="inline-flex h-6 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+                      >
+                        <Copy className="h-3 w-3" />
+                      </button>
+                    </div>
                   </div>
                   </div>
                 </li>
