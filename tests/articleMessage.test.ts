@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { buildArticleMessage } from '@/lib/domain/articleMessage';
+
+const signature = 'Srdačno,\nAfan\nGIGA d.o.o.\nTel: 033/870-666\nE-mail: prodaja@giga.ba';
+
+const base = {
+  name: 'STRAVELLE FITNESS TRAKA ZA HODANJE I TRČANJE CRNA',
+  priceKm: 300,
+  deliveryAmountKm: 15,
+  status: 'in_stock' as const,
+  signature,
+};
+
+describe('buildArticleMessage — tekst za kupca (WhatsApp)', () => {
+  it('gradi tekst po uzoru na primjer: pozdrav, artikal, cijena, dostava, podaci, potpis', () => {
+    const text = buildArticleMessage(base);
+    expect(text.startsWith('Poštovani,')).toBe(true);
+    expect(text).toContain(
+      'Artikal STRAVELLE FITNESS TRAKA ZA HODANJE I TRČANJE CRNA je dostupan na stanju po cijeni od 300 KM.',
+    );
+    expect(text).toContain('Rok isporuke je 2 do 3 radna dana');
+    expect(text).toContain('Za narudžbu, molimo Vas da nam dostavite sljedeće podatke:');
+    expect(text).toContain('Ime i prezime');
+    expect(text).toContain('Grad');
+    expect(text).toContain('Adresa');
+    expect(text).toContain('Broj telefona');
+    expect(text).toContain('Rezervni broj telefona ukoliko na prvi ne budete dostupni');
+    expect(text).toContain('Dostava je 15 KM za cijelu BiH.');
+    expect(text).toContain('Paket možete otvoriti i provjeriti prije preuzimanja.');
+    expect(text).toContain('Rok za povrat robe je 15 dana');
+    expect(text).toContain('Troškove povrata snosi kupac.');
+    expect(text).toContain('stojimo Vam na raspolaganju.');
+    // Završava potpisom iz Postavki (R37).
+    expect(text.endsWith(signature)).toBe(true);
+  });
+
+  it('cijeli iznosi bez decimala, sa centima decimalnim zarezom (R49)', () => {
+    expect(buildArticleMessage({ ...base, priceKm: 69.5 })).toContain('po cijeni od 69,50 KM.');
+    expect(buildArticleMessage({ ...base, priceKm: 1234.56 })).toContain('po cijeni od 1.234,56 KM.');
+  });
+
+  it('nema decimala kod cijelih iznosa', () => {
+    expect(buildArticleMessage(base)).toContain('od 300 KM.');
+    expect(buildArticleMessage(base)).toContain('Dostava je 15 KM');
+  });
+
+  it('nedostupan artikal — ne kaže da je dostupan', () => {
+    const text = buildArticleMessage({ ...base, status: 'out_of_stock' });
+    expect(text).toContain('trenutno nije dostupan na stanju');
+    expect(text).toContain('Cijena: 300 KM.');
+  });
+
+  it('nepotvrđeno stanje — traži provjeru, ne izmišlja', () => {
+    const text = buildArticleMessage({ ...base, status: 'unknown' });
+    expect(text).toContain('dostupnost treba potvrditi');
+  });
+
+  it('bez dostave — ne izmišlja iznos', () => {
+    const text = buildArticleMessage({ ...base, deliveryAmountKm: null });
+    expect(text).toContain('Dostava se računa po težini paketa.');
+    expect(text).not.toContain('Dostava je ________ KM');
+  });
+
+  it('kupac nikad ne vidi težinu (R35) i nema „BAM“ (R49)', () => {
+    const text = buildArticleMessage(base);
+    expect(text).not.toMatch(/\bkg\b/i);
+    expect(text).not.toMatch(/\btežina\b/i);
+    expect(text).not.toContain('BAM');
+  });
+
+  it('bez potpisa — tekst završava uvjetima, bez praznog repa', () => {
+    const text = buildArticleMessage({ ...base, signature: '' });
+    expect(text.endsWith('stojimo Vam na raspolaganju.')).toBe(true);
+    expect(text).not.toContain(signature);
+  });
+});

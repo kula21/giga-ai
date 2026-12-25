@@ -1,9 +1,11 @@
 'use client';
 
 import * as React from 'react';
-import { ArrowDownWideNarrow, Calculator, Check, Copy, Eye, ChevronDown, Filter, ImageOff, Package, PackageX, RefreshCw, Search, Truck, X } from 'lucide-react';
+import { ArrowDownWideNarrow, Calculator, Check, Copy, Eye, ChevronDown, Filter, ImageOff, MessageSquare, Package, PackageX, RefreshCw, Search, Truck, X } from 'lucide-react';
 import { apiFetch } from '@/lib/client/api';
-import type { CalculatorConfig, Product } from '@/lib/domain/types';
+import type { CalculatorConfig, CompanySignature, Product } from '@/lib/domain/types';
+import { buildArticleMessage } from '@/lib/domain/articleMessage';
+import { renderSignature } from '@/lib/domain/signature';
 import { Badge, Button, EmptyState, Input, Spinner } from '@/components/ui/primitives';
 import { ProductDetailDialog } from '@/components/products/product-detail-dialog';
 import { AddToQuoteDialog } from '@/components/products/add-to-quote-dialog';
@@ -73,6 +75,25 @@ export default function ProductsPage() {
         tone: 'error',
       });
   };
+
+  /** Gotov tekst za razgovor s kupcem: naziv, cijena, dostava, potpis iz Postavki. */
+  const copyArticleText = async (product: ProductRow) => {
+    const text = buildArticleMessage({
+      name: product.name,
+      priceKm: product.price,
+      deliveryAmountKm: product.delivery?.amount ?? null,
+      status: product.availability?.status ?? 'unknown',
+      signature: signatureText,
+    });
+    const ok = await copyText(text);
+    if (ok) toast({ title: 'Tekst kopiran', description: 'Spremno za razgovor s kupcem.', tone: 'success' });
+    else
+      toast({
+        title: 'Kopiranje nije uspjelo',
+        description: 'Selektujte tekst ručno i kopirajte (Ctrl+C).',
+        tone: 'error',
+      });
+  };
   const [query, setQuery] = React.useState(() =>
     typeof window === 'undefined' ? '' : (new URLSearchParams(window.location.search).get('q') ?? ''),
   );
@@ -93,6 +114,8 @@ export default function ProductsPage() {
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [categories, setCategories] = React.useState<{ name: string; count: number }[]>([]);
   const [reloadKey, setReloadKey] = React.useState(0);
+  /** Potpis iz Postavki (R37) — završava tekst za kupca. */
+  const [signatureText, setSignatureText] = React.useState('');
 
   const sentinel = React.useRef<HTMLDivElement | null>(null);
   /** Sprječava dvostruko učitavanje iste stranice. */
@@ -110,6 +133,17 @@ export default function ProductsPage() {
         setCategories(data.categories ?? []);
       } catch {
         setCategories([]);
+      }
+    })();
+  }, []);
+
+  React.useEffect(() => {
+    void (async () => {
+      try {
+        const data = await apiFetch<{ settings: { signature: CompanySignature } }>('/api/settings');
+        setSignatureText(renderSignature(data.settings.signature));
+      } catch {
+        // Bez potpisa tekst i dalje ide — samo bez završnog potpisa.
       }
     })();
   }, []);
@@ -509,6 +543,14 @@ export default function ProductsPage() {
                         <Copy className="h-3 w-3" />
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => void copyArticleText(product)}
+                      title="Kopiraj tekst za razgovor s kupcem (naziv, cijena, dostava, potpis)"
+                      className="flex h-6 w-full items-center justify-center gap-1 rounded-md border border-border bg-background text-[10px] font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
+                    >
+                      <MessageSquare className="h-3 w-3" /> Kopir tekst za kupca
+                    </button>
                   </div>
                   </div>
                 </li>
