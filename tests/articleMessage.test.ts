@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildArticleMessage } from '@/lib/domain/articleMessage';
+import { buildArticleMessage, buildQuoteMessage } from '@/lib/domain/articleMessage';
 
 const signature = 'Srdačno,\nAfan\nGIGA d.o.o.\nTel: 033/870-666\nE-mail: prodaja@giga.ba';
 
@@ -72,5 +72,55 @@ describe('buildArticleMessage — tekst za kupca (WhatsApp)', () => {
     const text = buildArticleMessage({ ...base, signature: '' });
     expect(text.endsWith('stojimo Vam na raspolaganju.')).toBe(true);
     expect(text).not.toContain(signature);
+  });
+});
+
+describe('buildQuoteMessage — tekst za više artikala iz obračuna', () => {
+  const items = [
+    { name: 'PULSAR ORMARICI KOMODA POLICE 127 X 40 BEŽ', quantity: 1, unitPriceKm: 69, lineTotalKm: 69 },
+    { name: 'ZEN NOĆNI ORMARIĆ 32x48 CM', quantity: 2, unitPriceKm: 32, lineTotalKm: 64 },
+  ];
+
+  const quote = {
+    items,
+    deliveryAmountKm: 12,
+    itemsTotalKm: 133,
+    grandTotalKm: 145,
+    signature,
+  };
+
+  it('navodi svaki artikal sa njegovom cijenom', () => {
+    const text = buildQuoteMessage(quote);
+    expect(text).toContain('1. PULSAR ORMARICI KOMODA POLICE 127 X 40 BEŽ — 69 KM');
+    expect(text).toContain('2. ZEN NOĆNI ORMARIĆ 32x48 CM — 2 kom × 32 KM = 64 KM');
+  });
+
+  it('navodi ukupno proizvode, dostavu i ukupno sve', () => {
+    const text = buildQuoteMessage(quote);
+    expect(text).toContain('Ukupno proizvodi: 133 KM');
+    expect(text).toContain('Dostava: 12 KM');
+    expect(text).toContain('UKUPNO SVE: 145 KM');
+  });
+
+  it('pozdrav, rok, podaci, uvjeti i potpis', () => {
+    const text = buildQuoteMessage(quote);
+    expect(text.startsWith('Poštovani,')).toBe(true);
+    expect(text).toContain('Rok isporuke je 2 do 3 radna dana');
+    expect(text).toContain('Ime i prezime');
+    expect(text).toContain('Rok za povrat robe je 15 dana');
+    expect(text.endsWith(signature)).toBe(true);
+  });
+
+  it('bez dostave ne izmišlja iznos ni UKUPNO SVE', () => {
+    const text = buildQuoteMessage({ ...quote, deliveryAmountKm: null });
+    expect(text).toContain('Dostava se računa po težini paketa.');
+    expect(text).not.toContain('UKUPNO SVE');
+  });
+
+  it('kupac nikad ne vidi težinu (R35) ni „BAM" (R49)', () => {
+    const text = buildQuoteMessage(quote);
+    expect(text).not.toMatch(/\bkg\b/i);
+    expect(text).not.toMatch(/\btežina\b/i);
+    expect(text).not.toContain('BAM');
   });
 });

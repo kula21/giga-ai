@@ -4,6 +4,8 @@ import * as React from 'react';
 import { Calculator, ChevronDown, Copy, Package, Pencil, Trash2, Truck, X } from 'lucide-react';
 import { Button } from '@/components/ui/primitives';
 import { formatMoney } from '@/lib/domain/money';
+import { buildQuoteMessage } from '@/lib/domain/articleMessage';
+import { copyText } from '@/lib/clipboard';
 import { deliveryForWeight } from '@/lib/domain/weightDelivery';
 import type { CalculatorConfig } from '@/lib/domain/types';
 import { useToast } from '@/components/ui/toast';
@@ -27,6 +29,7 @@ export function QuoteDock({
   onRemove,
   onEdit,
   onClear,
+  signatureText = '',
   onOpenProduct,
 }: {
   items: QuoteItem[];
@@ -34,6 +37,8 @@ export function QuoteDock({
   onRemove: (productId: string) => void;
   onEdit: (item: QuoteItem) => void;
   onClear: () => void;
+  /** Potpis iz Postavki (R37) — završava tekst za kupca. */
+  signatureText?: string;
   /** Klik na stavku otvara isti modal sa detaljima kao na stranici Proizvodi. */
   onOpenProduct?: (productId: string) => void;
 }) {
@@ -73,6 +78,30 @@ export function QuoteDock({
     } catch {
       toast({ title: 'Kopiranje nije uspjelo', tone: 'error' });
     }
+  };
+
+  /** Isti tekst kao na kartici, ali za sve stavke iz obračuna. */
+  const copyForCustomer = async () => {
+    const text = buildQuoteMessage({
+      items: items.map((item) => ({
+        name: item.name,
+        quantity: Math.max(0, item.quantity),
+        unitPriceKm: unitAfterDiscount(item),
+        lineTotalKm: lineTotal(item),
+      })),
+      deliveryAmountKm: delivery ? deliveryAmount : null,
+      itemsTotalKm: totals.total,
+      grandTotalKm: grandTotal,
+      signature: signatureText,
+    });
+    const ok = await copyText(text);
+    if (ok) toast({ title: 'Tekst kopiran', description: 'Spremno za razgovor s kupcem.', tone: 'success' });
+    else
+      toast({
+        title: 'Kopiranje nije uspjelo',
+        description: 'Selektujte tekst ručno i kopirajte (Ctrl+C).',
+        tone: 'error',
+      });
   };
 
   const copy = async () => {
@@ -297,6 +326,15 @@ export function QuoteDock({
             </div>
             <Button variant="secondary" size="sm" className="mt-1 h-7 w-full text-[11.5px]" onClick={() => void copy()}>
               <Copy className="h-3 w-3" /> Kopiraj obračun
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              className="h-7 w-full text-[11.5px]"
+              onClick={() => void copyForCustomer()}
+              title="Kopiraj tekst za razgovor s kupcem (sve stavke, dostava, ukupno, potpis)"
+            >
+              <Copy className="h-3 w-3" /> Kopiraj tekst za kupca
             </Button>
           </div>
         </>

@@ -603,6 +603,7 @@ export default function ProductsPage() {
       <QuoteDock
         items={quote}
         calculator={calculator}
+        signatureText={signatureText}
         onOpenProduct={(productId) => openProduct(productId)}
         onRemove={(productId) => setQuote((prev) => prev.filter((item) => item.productId !== productId))}
         onEdit={(item) => {

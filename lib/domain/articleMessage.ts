@@ -1,6 +1,28 @@
 import type { AvailabilityStatus } from './types';
 import { formatMoney } from './money';
 
+export interface QuoteMessageItem {
+  name: string;
+  /** Koliko komada. */
+  quantity: number;
+  /** Cijena jednog komada poslije popusta, u KM. */
+  unitPriceKm: number;
+  /** Ukupno za tu stavku (cijena × količina), u KM. */
+  lineTotalKm: number;
+}
+
+export interface QuoteMessageInput {
+  items: QuoteMessageItem[];
+  /** Dostava za cijeli paket, u KM; null = nije izračunata. */
+  deliveryAmountKm: number | null;
+  /** Ukupno proizvodi (bez dostave), u KM. */
+  itemsTotalKm: number;
+  /** Ukupno sve sa dostavom, u KM. */
+  grandTotalKm: number;
+  /** Potpis iz Postavki, već renderovan. */
+  signature: string;
+}
+
 export interface ArticleMessageInput {
   name: string;
   /** Cijena u KM (npr. 300 ili 69.5). */
@@ -59,6 +81,53 @@ export function buildArticleMessage(input: ArticleMessageInput): string {
     'Rezervni broj telefona ukoliko na prvi ne budete dostupni',
     '',
     `${deliveryLine} Paket možete otvoriti i provjeriti prije preuzimanja.`,
+    'Rok za povrat robe je 15 dana, pod uslovom da je proizvod u originalnom pakovanju. Troškove povrata snosi kupac.',
+    'Za sva dodatna pitanja, stojimo Vam na raspolaganju.',
+  ].join('\n');
+
+  return signature ? `${body}\n\n${signature}` : body;
+}
+
+/**
+ * Isti tekst kao za jedan artikal, ali za CIJELI obračun: svaka stavka sa
+ * svojom cijenom, pa ukupno proizvodi, dostava i ukupno sve — spremno za
+ * kopiranje u razgovor s kupcem. Kupac ne vidi težinu (R35), nema „BAM” (R49).
+ */
+export function buildQuoteMessage(input: QuoteMessageInput): string {
+  const { items, deliveryAmountKm, itemsTotalKm, grandTotalKm, signature } = input;
+
+  const rows = items.map((item, index) => {
+    const quantity = item.quantity > 1 ? `${item.quantity} kom × ${kmText(item.unitPriceKm)} = ` : '';
+    return `${index + 1}. ${item.name} — ${quantity}${kmText(item.lineTotalKm)}`;
+  });
+
+  const totals = [
+    `Ukupno proizvodi: ${kmText(itemsTotalKm)}`,
+    deliveryAmountKm === null
+      ? 'Dostava se računa po težini paketa.'
+      : `Dostava: ${kmText(deliveryAmountKm)}`,
+    deliveryAmountKm === null ? '' : `UKUPNO SVE: ${kmText(grandTotalKm)}`,
+  ].filter(Boolean);
+
+  const body = [
+    'Poštovani,',
+    '',
+    'Artikli:',
+    ...rows,
+    '',
+    ...totals,
+    '',
+    'Rok isporuke je 2 do 3 radna dana',
+    '',
+    'Za narudžbu, molimo Vas da nam dostavite sljedeće podatke:',
+    '',
+    'Ime i prezime',
+    'Grad',
+    'Adresa',
+    'Broj telefona',
+    'Rezervni broj telefona ukoliko na prvi ne budete dostupni',
+    '',
+    'Paket možete otvoriti i provjeriti prije preuzimanja.',
     'Rok za povrat robe je 15 dana, pod uslovom da je proizvod u originalnom pakovanju. Troškove povrata snosi kupac.',
     'Za sva dodatna pitanja, stojimo Vam na raspolaganju.',
   ].join('\n');
