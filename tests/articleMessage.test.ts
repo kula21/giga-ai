@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildArticleMessage, buildQuoteMessage } from '@/lib/domain/articleMessage';
+import { buildArticleMessage, buildQuoteMessage, buildSelectionMessage } from '@/lib/domain/articleMessage';
 
 const signature = 'Srdačno,\nAfan\nGIGA d.o.o.\nTel: 033/870-666\nE-mail: prodaja@giga.ba';
 
@@ -122,5 +122,47 @@ describe('buildQuoteMessage — tekst za više artikala iz obračuna', () => {
     expect(text).not.toMatch(/\bkg\b/i);
     expect(text).not.toMatch(/\btežina\b/i);
     expect(text).not.toContain('BAM');
+  });
+});
+
+describe('buildSelectionMessage — ponuda izbora (opcije za kupca)', () => {
+  const sel = {
+    items: [
+      { name: 'PULSAR ORMARICI KOMODA POLICE 127 X 40 BEŽ', priceKm: 69, deliveryAmountKm: 12, totalKm: 81 },
+      { name: 'NOVOGODIŠNJA BOŽIĆNA PRAZNIČNA JELKA PLASTIČNA 2.1 M', priceKm: 40, deliveryAmountKm: 10, totalKm: 50 },
+    ],
+    signature,
+  };
+
+  it('svaki artikal ima svoju cijenu i svoju dostavu pojedinačno', () => {
+    const text = buildSelectionMessage(sel);
+    expect(text).toContain('1. PULSAR ORMARICI KOMODA POLICE 127 X 40 BEŽ — 69 KM + dostava 12 KM = 81 KM');
+    expect(text).toContain('2. NOVOGODIŠNJA BOŽIĆNA PRAZNIČNA JELKA PLASTIČNA 2.1 M — 40 KM + dostava 10 KM = 50 KM');
+  });
+
+  it('objašnjava da je ponuda pojedinačna, nema zajedničkog ukupnog iznosa', () => {
+    const text = buildSelectionMessage(sel);
+    expect(text).toContain('Artikli koje možete izabrati:');
+    expect(text).toContain('Cijene važe za jedan komad, a dostava je navedena za svaki artikal pojedinačno.');
+    // Nema ukupnog iznosa kao u obračunu — kupac bira jedan artikal.
+    expect(text).not.toContain('Ukupno proizvodi');
+    expect(text).not.toContain('UKUPNO SVE');
+  });
+
+  it('bez dostave za artikal — ne izmišlja iznos', () => {
+    const text = buildSelectionMessage({
+      items: [{ name: 'Test artikal', priceKm: 69, deliveryAmountKm: null, totalKm: null }],
+      signature,
+    });
+    expect(text).toContain('1. Test artikal — 69 KM');
+    // Nema izmišljenog iznosa dostave za taj artikal.
+    expect(text).not.toMatch(/1. Test artikal — 69 KM + dostava/);
+  });
+
+  it('kupac ne vidi težinu (R35), nema „BAM“ (R49), završava potpisom (R37)', () => {
+    const text = buildSelectionMessage(sel);
+    expect(text).not.toMatch(/\bkg\b/i);
+    expect(text).not.toContain('BAM');
+    expect(text.endsWith(signature)).toBe(true);
   });
 });

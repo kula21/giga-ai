@@ -1,7 +1,7 @@
 'use client';
 
 import * as React from 'react';
-import { ArrowDownWideNarrow, Calculator, Check, Copy, Eye, ChevronDown, Filter, ImageOff, MessageSquare, Package, PackageX, RefreshCw, Search, Truck, X } from 'lucide-react';
+import { ArrowDownWideNarrow, Calculator, Check, Copy, Eye, ChevronDown, Filter, ImageOff, ListChecks, MessageSquare, Package, PackageX, RefreshCw, Search, Truck, X } from 'lucide-react';
 import { apiFetch } from '@/lib/client/api';
 import type { CalculatorConfig, CompanySignature, Product } from '@/lib/domain/types';
 import { buildArticleMessage } from '@/lib/domain/articleMessage';
@@ -10,7 +10,9 @@ import { Badge, Button, EmptyState, Input, Spinner } from '@/components/ui/primi
 import { ProductDetailDialog } from '@/components/products/product-detail-dialog';
 import { AddToQuoteDialog } from '@/components/products/add-to-quote-dialog';
 import { QuoteDock } from '@/components/products/quote-dock';
+import { SelectionDock } from '@/components/products/selection-dock';
 import { loadQuote, saveQuote, type QuoteItem } from '@/lib/client/quoteSelection';
+import { loadSelection, saveSelection, type SelectionItem } from '@/lib/client/selectionSet';
 import { SearchSelect } from '@/components/ui/search-select';
 import { useRouter } from 'next/navigation';
 import { useToast } from '@/components/ui/toast';
@@ -222,6 +224,8 @@ export default function ProductsPage() {
   // ——— Obračun: više proizvoda, svaki sa svojom količinom i popustom ———
   const [quote, setQuote] = React.useState<QuoteItem[]>(() => loadQuote());
   const [quoteProduct, setQuoteProduct] = React.useState<ProductRow | null>(null);
+  /** „Izbor“ — ponuda opcija (kupac bira jedan artikal), odvojeno od obračuna. */
+  const [selection, setSelection] = React.useState<SelectionItem[]>(() => loadSelection());
   // Pragovi popusta dolaze iz Postavki (kalkulator → pravila količine).
   const [discountRules, setDiscountRules] = React.useState<{ minQuantity: number; percent: number }[]>([]);
   const [calculator, setCalculator] = React.useState<CalculatorConfig | null>(null);
@@ -240,6 +244,31 @@ export default function ProductsPage() {
   React.useEffect(() => {
     saveQuote(quote);
   }, [quote]);
+
+  React.useEffect(() => {
+    saveSelection(selection);
+  }, [selection]);
+
+  /** Čekira/odčekira artikal u izboru (opcije za kupca). */
+  const toggleSelection = React.useCallback((product: ProductRow) => {
+    setSelection((prev) => {
+      if (prev.some((entry) => entry.productId === product.id)) {
+        return prev.filter((entry) => entry.productId !== product.id);
+      }
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          name: product.name,
+          sku: product.sku ?? null,
+          unitPrice: product.price ?? 0,
+          currency: product.currency ?? 'BAM',
+          weightKg: product.weightKg ?? null,
+          imageUrl: product.images?.[0] ?? null,
+        },
+      ];
+    });
+  }, []);
 
   const addToQuote = React.useCallback((item: QuoteItem) => {
     setQuote((prev) => {
@@ -423,6 +452,7 @@ export default function ProductsPage() {
             {items.map((product) => {
               const stock = stockOf(product);
               const selected = quote.some((item) => item.productId === product.id);
+              const inSelection = selection.some((item) => item.productId === product.id);
               const totalPrice =
                 typeof product.price === 'number' && product.delivery
                   ? product.price + product.delivery.amount
@@ -495,7 +525,7 @@ export default function ProductsPage() {
                         type="button"
                         onClick={() => setQuoteProduct(product)}
                         className={cn(
-                          'flex h-6 flex-1 items-center justify-center gap-1 rounded-md border text-[10px] font-medium transition-colors',
+                          'flex h-6 flex-[1.3] items-center justify-center gap-1 rounded-md border text-[10px] font-medium transition-colors',
                           selected
                             ? 'border-[hsl(var(--success)/0.5)] bg-[hsl(var(--success)/0.12)] text-[hsl(var(--success))]'
                             : 'border-border bg-muted/40 hover:border-primary/50 hover:bg-primary/10 hover:text-foreground',
@@ -504,6 +534,20 @@ export default function ProductsPage() {
                       >
                         <Calculator className="h-3 w-3" />
                         {selected ? 'U obračunu' : 'U obračun'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleSelection(product)}
+                        className={cn(
+                          'flex h-6 flex-1 items-center justify-center gap-1 rounded-md border text-[10px] font-medium transition-colors',
+                          inSelection
+                            ? 'border-[hsl(var(--primary)/0.5)] bg-[hsl(var(--primary)/0.12)] text-[hsl(var(--primary))]'
+                            : 'border-border bg-muted/40 hover:border-primary/50 hover:bg-primary/10 hover:text-foreground',
+                        )}
+                        title="Označi u izbor (ponuda opcija kupcu — svaka cijena i dostava pojedinačno)"
+                      >
+                        <ListChecks className="h-3 w-3" />
+                        {inSelection ? 'U izboru' : 'U izbor'}
                       </button>
                       <button
                         type="button"
@@ -611,6 +655,16 @@ export default function ProductsPage() {
           if (found) setQuoteProduct(found);
         }}
         onClear={() => setQuote([])}
+      />
+
+      {/* Izbor (opcije za kupca) — donji LIJEVI ugao, odvojeno od obračuna. */}
+      <SelectionDock
+        items={selection}
+        calculator={calculator}
+        signatureText={signatureText}
+        onOpenProduct={(productId) => openProduct(productId)}
+        onRemove={(productId) => setSelection((prev) => prev.filter((item) => item.productId !== productId))}
+        onClear={() => setSelection([])}
       />
     </div>
   );

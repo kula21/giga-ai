@@ -1,6 +1,22 @@
 import type { AvailabilityStatus } from './types';
 import { formatMoney } from './money';
 
+export interface SelectionMessageItem {
+  name: string;
+  /** Cijena artikla, u KM. */
+  priceKm: number | null;
+  /** Dostava za taj artikal pojedinačno, u KM; null = nije poznata. */
+  deliveryAmountKm: number | null;
+  /** Ukupno za taj artikal (cijena + dostava), u KM. */
+  totalKm: number | null;
+}
+
+export interface SelectionMessageInput {
+  items: SelectionMessageItem[];
+  /** Potpis iz Postavki, već renderovan. */
+  signature: string;
+}
+
 export interface QuoteMessageItem {
   name: string;
   /** Koliko komada. */
@@ -81,6 +97,48 @@ export function buildArticleMessage(input: ArticleMessageInput): string {
     'Rezervni broj telefona ukoliko na prvi ne budete dostupni',
     '',
     `${deliveryLine} Paket možete otvoriti i provjeriti prije preuzimanja.`,
+    'Rok za povrat robe je 15 dana, pod uslovom da je proizvod u originalnom pakovanju. Troškove povrata snosi kupac.',
+    'Za sva dodatna pitanja, stojimo Vam na raspolaganju.',
+  ].join('\n');
+
+  return signature ? `${body}\n\n${signature}` : body;
+}
+
+/**
+ * Ponuda iz bora (opcije): kupac sam bira jedan od navedenih artikala, pa
+ * svaki ima SVOJU cijenu i SVOJU dostavu pojedinačno — nema zajedničkog
+ * ukupnog iznosa kao u obračunu. Kupac ne vidi težinu (R35), nema „BAM” (R49).
+ */
+export function buildSelectionMessage(input: SelectionMessageInput): string {
+  const { items, signature } = input;
+
+  const rows = items.map((item, index) => {
+    const price = kmText(item.priceKm);
+    if (item.deliveryAmountKm === null) return `${index + 1}. ${item.name} — ${price}`;
+    return `${index + 1}. ${item.name} — ${price} + dostava ${kmText(item.deliveryAmountKm)}${
+      item.totalKm !== null ? ` = ${kmText(item.totalKm)}` : ''
+    }`;
+  });
+
+  const body = [
+    'Poštovani,',
+    '',
+    'Artikli koje možete izabrati:',
+    ...rows,
+    '',
+    'Cijene važe za jedan komad, a dostava je navedena za svaki artikal pojedinačno.',
+    '',
+    'Rok isporuke je 2 do 3 radna dana',
+    '',
+    'Za narudžbu, molimo Vas da nam dostavite sljedeće podatke:',
+    '',
+    'Ime i prezime',
+    'Grad',
+    'Adresa',
+    'Broj telefona',
+    'Rezervni broj telefona ukoliko na prvi ne budete dostupni',
+    '',
+    'Paket možete otvoriti i provjeriti prije preuzimanja.',
     'Rok za povrat robe je 15 dana, pod uslovom da je proizvod u originalnom pakovanju. Troškove povrata snosi kupac.',
     'Za sva dodatna pitanja, stojimo Vam na raspolaganju.',
   ].join('\n');
