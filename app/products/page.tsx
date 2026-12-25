@@ -459,7 +459,15 @@ export default function ProductsPage() {
                   : null;
               return (
                 <li key={product.id} className="h-full">
-                  <div className="group flex h-full w-full flex-col overflow-hidden rounded-xl border bg-background transition-colors hover:border-primary/40 hover:shadow-sm">
+                  <div
+                    className={cn(
+                      'group flex h-full w-full flex-col overflow-hidden rounded-xl border transition-colors hover:shadow-sm',
+                      // Nedostupno — blago crvena (providno) pozadina da se odmah vidi.
+                      stock.tone === 'red'
+                        ? 'border-[hsl(var(--danger)/0.35)] bg-[hsl(var(--danger)/0.07)] hover:border-[hsl(var(--danger)/0.6)]'
+                        : 'border-border bg-background hover:border-primary/40',
+                    )}
+                  >
                   <button
                     onClick={() => openProduct(product.id)}
                     className="flex min-h-0 flex-1 flex-col text-left"
