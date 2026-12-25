@@ -18,6 +18,7 @@ import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getDatabase } from 'firebase-admin/database';
 import { normalizeShopifyProduct, type ShopifyProduct } from '../lib/domain/productNormalize';
 import { selectWeight } from '../lib/domain/weightSelection';
+import { dimensionsFromSpecs } from '../lib/domain/dimensions';
 import type { Product, WeightRecord } from '../lib/domain/types';
 
 const BASE = 'https://giga.ba';
@@ -164,26 +165,33 @@ async function main() {
   let fromFeed = 0;
   let fromMemory = 0;
   let fromManual = 0;
+  let fromSpecsDims = 0;
   const weightBatch: Record<string, unknown> = {};
   for (const product of products) {
     if (!product.sku) continue;
     const feed = feedGrams[product.sku];
     const memory = weights[product.sku] ?? null;
     const entry = selectWeight(feed && feed.grams > 0 ? feed.grams : null, memory, now);
-    if (!entry) continue;
-    if (entry.manual) fromManual += 1;
-    else if (feed && feed.grams > 0) fromFeed += 1;
-    else fromMemory += 1;
+    // Dimenzije: zapamćene (agent ili sajt) ili iz specifikacija („Dimenzije").
+    const specsDims = dimensionsFromSpecs(product.specifications);
+    const dims = entry?.dimensionsCm ?? specsDims;
+    if (!entry && !dims) continue;
+    if (entry?.manual) fromManual += 1;
+    else if (entry && feed && feed.grams > 0) fromFeed += 1;
+    else if (entry) fromMemory += 1;
+    if (specsDims) fromSpecsDims += 1;
 
-    weightBatch[`giga_weights/${product.sku}`] = entry;
+    if (entry) {
+      weightBatch[`giga_weights/${product.sku}`] = { ...entry, dimensionsCm: dims };
+      weightBatch[`giga_additional/${product.id}/weightKg`] = entry.weightKg;
+      weightBatch[`giga_additional/${product.id}/weightType`] = entry.weightType;
+      weightBatch[`giga_additional/${product.id}/weightSource`] = entry.weightSource;
+      weightBatch[`giga_additional/${product.id}/weightConfidence`] = entry.weightConfidence;
+      weightBatch[`giga_additional/${product.id}/weightUpdatedAt`] = entry.weightUpdatedAt;
+      weightBatch[`giga_additional/${product.id}/manual`] = Boolean(entry.manual);
+    }
     weightBatch[`giga_additional/${product.id}/productId`] = product.id;
-    weightBatch[`giga_additional/${product.id}/weightKg`] = entry.weightKg;
-    weightBatch[`giga_additional/${product.id}/dimensionsCm`] = entry.dimensionsCm;
-    weightBatch[`giga_additional/${product.id}/weightType`] = entry.weightType;
-    weightBatch[`giga_additional/${product.id}/weightSource`] = entry.weightSource;
-    weightBatch[`giga_additional/${product.id}/weightConfidence`] = entry.weightConfidence;
-    weightBatch[`giga_additional/${product.id}/weightUpdatedAt`] = entry.weightUpdatedAt;
-    weightBatch[`giga_additional/${product.id}/manual`] = Boolean(entry.manual);
+    weightBatch[`giga_additional/${product.id}/dimensionsCm`] = dims;
     weightBatch[`giga_additional/${product.id}/updatedAt`] = now;
     weightBatch[`giga_additional/${product.id}/updatedBy`] = 'uvoz';
   }
@@ -195,6 +203,7 @@ async function main() {
     await db.ref().update(batch);
   }
   console.log(`   tezina: ručno unesenih ${fromManual} | iz feeda ${fromFeed} | zapamćenih ${fromMemory}`);
+  console.log(`   dimenzije iz specifikacija: ${fromSpecsDims}`);
 
   // Ručna stanja dostupnosti su privremena (R52) — novi podaci sa giga.ba su
   // upravo učitani, pa ponovo pobjeđuju. Težine se NE diraju (trajne su).
