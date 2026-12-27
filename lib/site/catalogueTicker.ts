@@ -10,7 +10,11 @@ import { runScrape } from '@/worker/sync';
  * kad asistent piše odgovor ili kad se priprema narudžba (lib/site/gigaLive.ts).
  */
 
-const DEFAULT_INTERVAL_MINUTES = 60;
+// Katalog se osvježava jednom dnevno u 05:00 (Windows task) ili ručno iz
+// Postavki. Podrazumijevano je pozadinsko auto-osvježavanje ISKLJUČENO —
+// čitanje cijelog feeda svakih sat vremena je za giga.ba bilo previše
+// (Shopify rate limit).
+const DEFAULT_INTERVAL_MINUTES = 0;
 /** Ne pokreći novi ciklus ako je prošli završio prije ovog vremena. */
 const MIN_GAP_MINUTES = 45;
 

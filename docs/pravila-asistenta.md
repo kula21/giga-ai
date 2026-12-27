@@ -354,3 +354,10 @@ Napomene za uređivanje:
 - Pri svakom narednom uvozu ručno unesena težina **ima prednost** nad težinom iz feeda (`grams`) — agentova ispravka se ne gubi.
 - Nikad se ne izmišlja: ako agent ne zna težinu, polje ostaje prazno i koristi se podrazumijevana iz Postavki (R51).
 - Brisanje težine (ostavljanje prazne) također se pamti — ne vraća se starosjedilac iz evidencije.
+
+**R54 — Katalog se osvježava jednom dnevno u 05:00 (27.12.2026)**
+- Katalog sa giga.ba se osvježava **jednom dnevno u 05:00** (Windows Task Scheduler → `scripts/daily-sync.cjs`).
+- **Pozadinsko automatsko osvježavanje je isključeno** (`AUTO_SYNC_MINUTES=0`, ticker se više ne pokreće u bootstrapu) — čitanje cijelog feeda svakih sat vremena je za giga.ba bilo previše i dovelo do Shopify rate limita (429).
+- Ručno osvježavanje je i dalje moguće: dugme u Postavkama → Katalog, ili `npm run scraper:sync`.
+- Ako giga.ba vrati 429/403, **ne ponavljati odmah** — sačekati desetak minuta do sat; ako server bude blokiran a browser radi, feed se može skinuti kroz browser i uvesti sa `import:catalogue --from <fajl>`.
+- Uvoz uvijek ide sa pauzom između stranica (1,5 s) i ne smije se pokretati više puta u kratkom roku.
