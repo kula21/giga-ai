@@ -50,3 +50,6 @@ backups/
 
 # Vercel env fajl (sadrzi kljuceve — nikad u git)
 vercel-env.txt
+
+# Vercel API token (lokalno, nikad u git)
+.vercel-token.txt
