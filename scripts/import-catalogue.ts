@@ -32,6 +32,11 @@ const LIMIT = (() => {
   const i = args.indexOf('--limit');
   return i >= 0 ? Number(args[i + 1]) : Infinity;
 })();
+/** Vec skinut feed (npr. kroz browser kad sajt blokira server) — { products: [...] } */
+const FROM_FILE = (() => {
+  const i = args.indexOf('--from');
+  return i >= 0 ? (args[i + 1] ?? null) : null;
+})();
 
 function loadEnv(): Record<string, string> {
   const out: Record<string, string> = {};
@@ -126,9 +131,14 @@ async function main() {
   console.log('3/4 uvozim katalog sa giga.ba…');
   const products: Product[] = [];
   const feedGrams: Record<string, { grams: number; title: string }> = {};
+  // Kada je feed skinut u fajl (--from), ne idemo na mrezu.
+  const fromFile = FROM_FILE
+    ? ((JSON.parse(readFileSync(FROM_FILE, 'utf8')) as { products?: ShopifyProduct[] }).products ?? [])
+    : null;
+  if (fromFile) console.log(`   iz fajla: ${fromFile.length} proizvoda`);
   let page = 1;
   for (;;) {
-    const list = await fetchPage(page);
+    const list = fromFile ? (page === 1 ? fromFile : []) : await fetchPage(page);
     if (!list.length) break;
     for (const raw of list) {
       if (products.length >= LIMIT) break;
